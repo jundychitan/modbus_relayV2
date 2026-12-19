@@ -62,6 +62,11 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;b
 th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;white-space:nowrap}
 .mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}
 pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;font-size:13px}
+.net{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;margin-top:4px;
+border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--txt);cursor:pointer;font-size:14px;text-align:left}
+.net:hover{border-color:var(--acc)}.net.sel{border-color:var(--on);background:#14532d}
+.net .bars{font-family:monospace;letter-spacing:-2px;margin-right:8px;color:#4ade80}.net .meta{color:var(--mut);font-size:12px;white-space:nowrap}
+#wifiList{max-height:260px;overflow-y:auto;margin-top:6px}
 .adm{display:none}body.admin .adm{display:block}body.admin a.adm{display:inline-block}
 </style></head><body>
 <header>
@@ -108,7 +113,10 @@ pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;fon
   </div>
   <h2 style="margin-top:18px">WiFi</h2>
   <div class="two">
-   <div><label class="f">Station SSID</label><input class="w" name="ssid"></div>
+   <div><label class="f">Station SSID — type it, or pick from a scan</label>
+    <div class="row" style="flex-wrap:nowrap"><input class="w" name="ssid" style="flex:1" autocomplete="off">
+     <button type="button" class="b sec" id="scanBtn" onclick="wifiScan()">&#128246; Scan</button></div>
+    <div id="wifiList"></div></div>
    <div><label class="f">Station password <span id="wpSet"></span></label><input class="w" name="wifiPass" type="password" placeholder="leave blank to keep">
     <label class="mut"><input type="checkbox" name="clearWifiPass" value="1"> clear</label></div>
    <div><label class="f">AP password (SSID = MAC, min 8 chars)</label><input class="w" name="apPass" type="password" placeholder="leave blank to keep"></div>
@@ -270,6 +278,39 @@ $('cfgForm').onsubmit=async e=>{e.preventDefault();if(!confirm('Save configurati
   const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
   try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`);}catch(err){msg('cfgMsg',err.message,1);}};
 $('namesForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/names',Object.fromEntries(new FormData(e.target)));msg('namesMsg','Saved');refresh();}catch(err){msg('namesMsg',err.message,1);}};
+
+// ---------- WiFi scan ----------
+let wifiNets=[];
+const bars=r=>r>=-55?'\u2582\u2584\u2586\u2588':r>=-67?'\u2582\u2584\u2586_':r>=-78?'\u2582\u2584__':'\u2582___';
+async function wifiScan(){
+  const L=$('wifiList'),B=$('scanBtn');
+  B.disabled=true;L.innerHTML='<div class="mut">Scanning nearby networks (a few seconds)... If you are on the AP, the page may pause briefly.</div>';
+  const fail=t=>{L.innerHTML=`<div class="msg" style="color:#f87171">${esc(t)}</div>`;B.disabled=false;};
+  try{await api('/api/wifi/scan',{});}catch(e){return fail(e.message);}
+  const t0=Date.now();
+  const poll=async()=>{
+    let j;try{j=await api('/api/wifi/scan');}catch(e){if(Date.now()-t0<20000)return setTimeout(poll,1000);return fail('Lost connection during scan - try again');}
+    if(j.state==='scanning'&&Date.now()-t0<20000)return setTimeout(poll,800);
+    B.disabled=false;
+    if(j.state!=='done')return fail('Scan failed - try again');
+    drawWifi(j.networks);
+  };
+  setTimeout(poll,1500);
+}
+function drawWifi(n){
+  wifiNets=n;const cur=$('cfgForm').ssid.value;
+  $('wifiList').innerHTML=n.length?n.map((w,i)=>`<button type="button" class="net ${w.ssid===cur?'sel':''}" onclick="pickWifi(${i})">
+    <span><span class="bars">${bars(w.rssi)}</span>${esc(w.ssid)} ${w.open?'':'&#128274;'}</span>
+    <span class="meta">${w.rssi} dBm · ch ${w.ch}${w.ssid===cur?' · selected':''}</span></button>`).join('')
+   :'<div class="mut">No networks found. Hidden networks must be typed manually.</div>';
+}
+function pickWifi(i){
+  const w=wifiNets[i],f=$('cfgForm');
+  f.ssid.value=w.ssid;drawWifi(wifiNets);
+  f.clearWifiPass.checked=!!w.open;   // open network: don't keep a previously saved password
+  if(w.open){f.wifiPass.value='';f.wifiPass.placeholder='open network - no password';}
+  else{f.wifiPass.placeholder='enter password for '+w.ssid;f.wifiPass.focus();}
+}
 
 let mbTimer=null;
 async function mb(op,id){try{await api('/api/modbus',id?{op,id}:{op});pollMb();}catch(e){$('mbOut').textContent=e.message;}}
