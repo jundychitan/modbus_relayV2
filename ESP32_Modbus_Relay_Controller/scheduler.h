@@ -4,6 +4,9 @@
  * Each entry: at HH:MM (local time, see TZ setting) on the selected weekdays, switch relay R
  * ON or OFF. A typical "on 07:00 / off 19:00 Mon-Fri" is two entries.
  * Events fire once, at the minute boundary, and only while the RTC is valid.
+ * Saved changes take effect immediately (no restart). If the clock is stepped forward by a sync,
+ * minutes skipped by up to SCHED_CATCHUP_MAX_MIN are still evaluated, so a correction doesn't
+ * silently drop an event; bigger jumps (clock first set, large correction) don't replay history.
  */
 #pragma once
 #include <Arduino.h>

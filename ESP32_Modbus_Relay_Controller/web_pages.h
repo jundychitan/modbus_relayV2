@@ -95,9 +95,11 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 <section id="sched">
  <div class="card"><h2>Schedules <span class="row adm" style="display:none" id="schedBtns">
   <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></h2>
-  <div class="mut">Local device time (see TZ in Config). Each row fires once at the given minute on the selected days.
-   Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.</div>
-  <table><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th></th></tr></thead>
+  <div id="schedInfo" style="margin-bottom:8px"></div>
+  <div class="mut">Times are the device's local time. Each row fires once, at the start of its minute, on the selected days.
+   Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.</div>
+  <div class="banner" id="schedDirty" style="display:none;margin:10px 0 0">Unsaved changes - click <b>Save</b> or they won't run.</div>
+  <table><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
   <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
 </section>
 
@@ -239,7 +241,8 @@ async function refresh(){
     document.body.classList.toggle('admin',isAdmin);$('schedBtns').style.display=isAdmin?'flex':'none';
     $('whoami').textContent=`Signed in as ${s.user} (${s.role})`;
     for(const k in pending)if(Date.now()-pending[k]>4000||S.relays[k]===pendingTarget[k])delete pending[k];
-    render();}catch(e){}
+    render();
+    if($('sched').classList.contains('act'))updateSchedInfo();}catch(e){}
 }
 let pendingTarget={};
 async function toggle(i){pending[i]=Date.now();pendingTarget[i]=S.relays[i]?0:1;render();
@@ -257,22 +260,53 @@ async function syncTime(show){try{const j=await api('/api/time',{epoch:Math.floo
   if(show)msg('timeMsg','Device time '+j.result+': '+j.time);refresh();}catch(e){if(show)msg('timeMsg',e.message,1);}}
 
 // ---------- schedules ----------
-async function loadSched(){try{sched=await api('/api/schedules');drawSched();}catch(e){msg('schedMsg',e.message,1);}}
+let schedDirty=false;
+async function loadSched(){try{sched=await api('/api/schedules');schedDirty=false;drawSched();}catch(e){msg('schedMsg',e.message,1);}}
+function dirty(){schedDirty=true;updateSchedInfo();}
+function setS(k,f,v){sched[k][f]=v;dirty();}
+function setT(k,v){const p=/^(\d{1,2}):(\d{2})/.exec(v||'');if(!p)return;sched[k].h=+p[1];sched[k].m=+p[2];dirty();}
+const fmtOff=m=>'UTC'+(m<0?'-':'+')+String(Math.floor(Math.abs(m)/60)).padStart(2,'0')+':'+String(Math.abs(m)%60).padStart(2,'0');
+const fmtDur=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} d ${h} h`:h?`${h} h ${m} min`:`${Math.max(m,1)} min`;};
+// Device local time as a Date whose UTC fields are the device's local fields
+function devLocal(){const m=/^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/.exec(S&&S.time||'');return m?new Date(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])):null;}
+function nextRun(s,dl){
+  if(!s.en)return 'disabled';if(!(s.d&127))return 'no days selected';
+  for(let dd=0;dd<=7;dd++){const c=new Date(Date.UTC(dl.getUTCFullYear(),dl.getUTCMonth(),dl.getUTCDate()+dd,s.h,s.m,0));
+    if(c<=dl||!(s.d&(1<<c.getUTCDay())))continue;
+    return `${DAYS[c.getUTCDay()]} ${String(s.h).padStart(2,'0')}:${String(s.m).padStart(2,'0')} (in ${fmtDur((c-dl)/1000)})`;}
+  return '-';
+}
+function updateSchedInfo(){
+  if(!S)return;const I=$('schedInfo'),dl=devLocal();$('schedDirty').style.display=schedDirty?'block':'none';
+  if(!S.timeValid||!dl){I.innerHTML='<div class="banner" style="background:#7f1d1d">&#9888; Device clock is not set - schedules will not run. '
+    +'Open the Dashboard (it sets the clock from this browser), use Account &rarr; Sync time, or configure NTP / MQTT time.</div>';
+    sched.forEach((s,k)=>{const e=$('nx'+k);if(e)e.textContent='clock not set';});return;}
+  const devOff=Math.round((dl.getTime()-S.epoch*1000)/60000),brOff=-new Date().getTimezoneOffset(),skew=S.epoch-Date.now()/1000;
+  let h=`<span class="chip ok">Device clock: ${esc(S.time)} &middot; TZ ${esc(S.tz)} (${fmtOff(devOff)})</span>`;
+  if(devOff!==brOff)h+=`<div class="banner" style="margin-top:8px">&#9888; The device timezone is ${fmtOff(devOff)} but this browser is ${fmtOff(brOff)}, so schedules run at different clock times than you expect. Fix the timezone in Config (Philippines: PHT-8).</div>`;
+  else if(Math.abs(skew)>90)h+=`<div class="banner" style="margin-top:8px">&#9888; The device clock is ${Math.round(Math.abs(skew))} s ${skew>0?'ahead of':'behind'} this browser. Use Account &rarr; Sync time.</div>`;
+  I.innerHTML=h;
+  sched.forEach((s,k)=>{const e=$('nx'+k);if(e)e.textContent=nextRun(s,dl);});
+}
 function drawSched(){
   const dis=isAdmin?'':'disabled';
   $('schedBody').innerHTML=sched.map((s,k)=>{
     let rel='';for(let i=1;i<=24;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
-    const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="sched[${k}].d^=${1<<b}">${d}</label>`).join('');
+    const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="setS(${k},'d',sched[${k}].d^${1<<b})">${d}</label>`).join('');
     const t=String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0');
-    return `<tr><td><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="sched[${k}].en=this.checked?1:0"></td>
-      <td><select ${dis} onchange="sched[${k}].r=+this.value">${rel}</select></td>
-      <td><input type="time" ${dis} value="${t}" onchange="const p=this.value.split(':');sched[${k}].h=+p[0];sched[${k}].m=+p[1]"></td>
-      <td><select ${dis} onchange="sched[${k}].a=+this.value"><option value="1" ${s.a?'selected':''}>ON</option><option value="0" ${s.a?'':'selected'}>OFF</option></select></td>
-      <td class="days">${days}</td><td>${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);drawSched()">&times;</button>`:''}</td></tr>`;
-  }).join('')||'<tr><td colspan="6" class="mut">No schedules</td></tr>';
+    return `<tr><td><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="setS(${k},'en',this.checked?1:0)"></td>
+      <td><select ${dis} onchange="setS(${k},'r',+this.value)">${rel}</select></td>
+      <td><input type="time" ${dis} value="${t}" onchange="setT(${k},this.value)" oninput="setT(${k},this.value)"></td>
+      <td><select ${dis} onchange="setS(${k},'a',+this.value)"><option value="1" ${s.a?'selected':''}>ON</option><option value="0" ${s.a?'':'selected'}>OFF</option></select></td>
+      <td class="days">${days}</td><td class="mut" id="nx${k}"></td>
+      <td>${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);schedDirty=true;drawSched()">&times;</button>`:''}</td></tr>`;
+  }).join('')||'<tr><td colspan="7" class="mut">No schedules</td></tr>';
+  updateSchedInfo();
 }
-function addSched(){sched.push({en:1,r:1,h:7,m:0,a:1,d:127});drawSched();}
-async function saveSched(){try{await api('/api/schedules',{data:JSON.stringify(sched)});msg('schedMsg','Saved');}catch(e){msg('schedMsg',e.message,1);}}
+function addSched(){sched.push({en:1,r:1,h:7,m:0,a:1,d:127});schedDirty=true;drawSched();}
+async function saveSched(){try{await api('/api/schedules',{data:JSON.stringify(sched)});await loadSched();
+  const n=sched.filter(s=>s.en&&(s.d&127)).length;msg('schedMsg',`Saved - ${n} active entr${n===1?'y':'ies'}. Takes effect immediately.`);}
+  catch(e){msg('schedMsg',e.message,1);}}
 
 // ---------- config ----------
 async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
