@@ -1,4 +1,4 @@
-#include "network.h"
+#include "wifi_net.h"
 #include "config.h"
 #include "settings.h"
 #include <WiFi.h>

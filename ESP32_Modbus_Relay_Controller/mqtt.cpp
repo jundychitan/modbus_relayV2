@@ -1,7 +1,7 @@
 #include "mqtt.h"
 #include "config.h"
 #include "settings.h"
-#include "network.h"
+#include "wifi_net.h"
 #include "timekeeping.h"
 #include <WiFi.h>
 #include <PubSubClient.h>

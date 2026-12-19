@@ -32,7 +32,7 @@
 #include "scheduler.h"
 #include "timekeeping.h"
 #include "auth.h"
-#include "network.h"
+#include "wifi_net.h"
 #include "mqtt.h"
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
@@ -269,7 +269,16 @@ static void handleLogout(AsyncWebServerRequest* r) {
 }
 
 static void sendPage(AsyncWebServerRequest* r, const char* page) {
-  AsyncWebServerResponse* resp = r->beginResponse(200, "text/html", (const uint8_t*)page, strlen(page));
+  // Streams the page straight from flash without copying it to the heap. This "filler" form of
+  // beginResponse exists in both the legacy me-no-dev ESPAsyncWebServer 1.2.x and ESP32Async 3.x.
+  const size_t len = strlen(page);
+  AsyncWebServerResponse* resp = r->beginResponse(String("text/html"), len,
+      [page, len](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+        size_t n = len - index;
+        if (n > maxLen) n = maxLen;
+        memcpy(buf, page + index, n);
+        return n;
+      });
   resp->addHeader("Cache-Control", "no-store");
   r->send(resp);
 }
