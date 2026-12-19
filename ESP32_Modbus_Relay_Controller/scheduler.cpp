@@ -33,19 +33,39 @@ void schedulerBegin() {
 }
 
 // Fire every enabled entry that matches the local time of minute `m` (Unix time / 60).
+// All relays due in the same minute are sent as ONE staggered batch: the Modbus task switches
+// them one at a time, STAGGER_DELAY_MS apart, for ON and OFF alike (inrush limiting).
 static void fireMinute(int64_t m) {
   time_t ts = (time_t)(m * 60);
   struct tm t;
   localtime_r(&ts, &t);
+  uint32_t care = 0, onMask = 0;
+  uint8_t  n = 0, lastRelay = 0;
   for (uint8_t i = 0; i < s_count; i++) {
     const ScheduleEntry& e = s_entries[i];
     if (!e.enabled || e.hour != t.tm_hour || e.minute != t.tm_min) continue;
     if (!(e.days & (1 << t.tm_wday))) continue;
+    uint32_t bit = 1UL << e.relay;
+    if ((care & bit) && (bool)(onMask & bit) != (bool)e.action)
+      Serial.printf("[SCHED] relay %u has both ON and OFF at %02d:%02d - row #%u (%s) wins\n",
+                    e.relay + 1, t.tm_hour, t.tm_min, i + 1, e.action ? "ON" : "OFF");
+    if (!(care & bit)) n++;
+    care |= bit;
+    if (e.action) onMask |= bit; else onMask &= ~bit;
+    lastRelay = e.relay;
     Serial.printf("[SCHED] #%u relay %u -> %s (%02d:%02d)\n", i + 1, e.relay + 1, e.action ? "ON" : "OFF",
                   t.tm_hour, t.tm_min);
-    if (!relayRequest(e.relay, e.action, RelaySource::Schedule))
-      Serial.println("[SCHED] command queue full - event dropped");
   }
+  if (!n) return;
+  bool ok;
+  if (n == 1) {
+    ok = relayRequest(lastRelay, onMask & (1UL << lastRelay), RelaySource::Schedule);   // single: immediate
+  } else {
+    Serial.printf("[SCHED] %u relays due at %02d:%02d - switching one every %d ms\n",
+                  n, t.tm_hour, t.tm_min, STAGGER_DELAY_MS);
+    ok = relayBatch(care, onMask, RelaySource::Schedule);
+  }
+  if (!ok) Serial.println("[SCHED] command queue full - event dropped");
 }
 
 void schedulerLoop() {

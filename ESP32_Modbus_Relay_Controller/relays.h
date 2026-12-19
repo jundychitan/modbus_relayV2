@@ -33,6 +33,10 @@ void  relaysBegin();                                    // init UART + start mod
 bool  relayRequest(uint8_t ch, bool on, RelaySource src);   // async; false if queue full
 bool  relayToggle(uint8_t ch, RelaySource src);
 bool  relayAll(bool on, RelaySource src);              // online modules only, staggered ON and OFF
+// Switch several relays together, one every STAGGER_DELAY_MS (ON and OFF). `care` = which relays
+// (bit n = relay n+1), `onMask` = wanted state for them. Relays already in that state are skipped.
+// For a module that is offline, the wanted state is remembered and applied when it comes back.
+bool  relayBatch(uint32_t care, uint32_t onMask, RelaySource src);
 void  relaysStartRestore(uint32_t mask);                // staggered power-up restore
 
 bool     relayGet(uint8_t ch);

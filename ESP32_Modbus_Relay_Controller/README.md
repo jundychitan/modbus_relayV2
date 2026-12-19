@@ -125,6 +125,7 @@ Changes that happen outside this controller are therefore published too, with so
 * Everything is stored in NVS (Preferences): config, schedules, users, relay names, and the last relay state. Relay-state writes are debounced by 2 s to limit flash wear.
 * **Staggered power-up:** after a reboot the controller first reads each board. It switches OFF any relay that should be off, then switches ON the relays that should be on **one at a time, 0.5 s apart**. If the ESP reboots while the boards stay powered, relays that are already correct are not touched.
 * *All ON* and *All OFF* (dashboard and MQTT `relay/all`) are staggered the same way, one relay every 0.5 s, and only act on boards that are **online**. Relays already in the target state are skipped without waiting. Offline boards are not touched and keep their saved state, so they don't switch later when they come back.
+* **Schedules:** when several rows fire in the same minute, their relays are switched one at a time, 0.5 s apart, for ON and OFF alike (OFFs first, then ONs, each in relay order). Relays already in the wanted state are skipped without waiting. If a relay's board is offline, its scheduled state is remembered and applied when the board comes back. A row firing on its own switches immediately.
 * If a board drops offline (for example, its supply is cycled), it is polled every 30 s. When it answers again, its saved state is re-applied with the same stagger.
 * Factory reset: Config → System, or hold the BOOT button (GPIO0) for 10 s.
 

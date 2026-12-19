@@ -14,15 +14,16 @@
 static HardwareSerial RS485(RS485_UART_NUM);
 static ModbusMaster   node;
 
-enum CmdType : uint8_t { CMD_SET, CMD_TOGGLE, CMD_ALL, CMD_RESTORE, CMD_TOOL };
+enum CmdType : uint8_t { CMD_SET, CMD_TOGGLE, CMD_ALL, CMD_RESTORE, CMD_TOOL, CMD_BATCH };
 
 struct RelayCmd {
   CmdType     type;
   uint8_t     ch;
   uint8_t     val;      // on/off, or tool op
   uint8_t     arg;      // tool: new ID
-  uint32_t    mask;     // restore mask
+  uint32_t    mask;     // restore: desired mask; batch: relays to act on
   RelaySource src;
+  uint32_t    mask2;    // batch: wanted state for the relays in `mask`
 };
 
 static QueueHandle_t   s_cmdQ = nullptr;
@@ -140,22 +141,30 @@ static void doSet(uint8_t ch, bool on, RelaySource src) {
   }
 }
 
-// Bring the hardware to `desired` with inrush protection.
+static inline uint32_t moduleChannels(uint8_t m) { return 0xFFUL << (m * RELAYS_PER_MODULE); }
+
+// Bring the relays in `care` to the state given by `desired`, with inrush protection.
 //   ON transitions are always done one by one with STAGGER_DELAY_MS between them.
-//   staggerOff     : OFF transitions are staggered too (All OFF); otherwise they are immediate
-//                    (power-up restore: dropping relays out causes no inrush).
+//   staggerOff     : OFF transitions are staggered too (All OFF, schedules); otherwise they are
+//                    immediate (power-up restore: dropping relays out causes no inrush).
 //   rememberOffline: record the target for modules that don't answer, so it is applied when they
-//                    come back (restore). When false (All ON / All OFF) offline modules are left
-//                    completely untouched, including their saved state.
-// Relays already in the wanted state are skipped without any delay.
-static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, bool staggerOff, bool rememberOffline) {
+//                    come back (restore, schedules). When false (All ON / All OFF) offline modules
+//                    are left completely untouched, including their saved state.
+// Relays outside `care`, and relays already in the wanted state, are not touched and cost no delay.
+static void syncChannels(uint32_t care, uint32_t desired, RelaySource src, bool staggerOff, bool rememberOffline) {
   s_restoring = true;
+  uint8_t onlyModules = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) if (care & moduleChannels(m)) onlyModules |= (1 << m);
   uint32_t actual = s_mask;
   uint8_t reachable = 0;
   for (uint8_t m = 0; m < NUM_MODULES; m++) {
     if (!(onlyModules & (1 << m))) continue;
     uint8_t bits;
-    if (readModule(m, bits)) {
+    // A module already known to be offline gets a single attempt (each failed attempt costs the
+    // full 2 s response timeout) so it doesn't hold up the relays that are there. Power-up restore
+    // keeps the full retries: at boot nothing is known to be online yet.
+    bool knownOffline = !(s_online & (1 << m)) && src != RelaySource::Restore;
+    if (readModule(m, bits, knownOffline ? 0 : MODBUS_RETRIES)) {
       reachable |= (1 << m);
       for (uint8_t c = 0; c < RELAYS_PER_MODULE; c++) {
         uint8_t ch = m * RELAYS_PER_MODULE + c;
@@ -168,14 +177,14 @@ static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, b
   }
   s_mask = actual;
 
-  // Record the target as the new desired state: for every selected module (restore), or only
-  // for the modules that answered (All ON / All OFF).
-  uint8_t recordFor = rememberOffline ? onlyModules : (onlyModules & reachable);
-  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
-    if (!(recordFor & (1 << (ch / RELAYS_PER_MODULE)))) continue;
-    if (desired & (1UL << ch)) s_desired |= (1UL << ch); else s_desired &= ~(1UL << ch);
-  }
-  onlyModules &= reachable;   // don't spend retries/timeouts on boards that are not there
+  uint32_t reachableCh = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) if (reachable & (1 << m)) reachableCh |= moduleChannels(m);
+
+  // Record the target as the new desired state: for every relay in `care` (restore, schedules),
+  // or only for relays on modules that answered (All ON / All OFF).
+  uint32_t recordFor = rememberOffline ? care : (care & reachableCh);
+  s_desired = (s_desired & ~recordFor) | (desired & recordFor);
+  care &= reachableCh;        // don't spend retries/timeouts on boards that are not there
 
   bool firstSwitch = true;
   auto staggeredSet = [&](uint8_t ch, bool on) {
@@ -186,7 +195,7 @@ static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, b
 
   // 1) OFF transitions first
   for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
-    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    if (!(care & (1UL << ch))) continue;
     bool want = desired & (1UL << ch), have = actual & (1UL << ch);
     if (want || !have) continue;
     if (staggerOff) staggeredSet(ch, false);
@@ -194,11 +203,18 @@ static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, b
   }
   // 2) ON transitions, always staggered
   for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
-    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    if (!(care & (1UL << ch))) continue;
     bool want = desired & (1UL << ch), have = s_mask & (1UL << ch);
     if (want && !have) staggeredSet(ch, true);
   }
   s_restoring = false;
+}
+
+// Whole-module variant (restore, All ON/OFF).
+static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, bool staggerOff, bool rememberOffline) {
+  uint32_t care = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) if (onlyModules & (1 << m)) care |= moduleChannels(m);
+  syncChannels(care, desired, src, staggerOff, rememberOffline);
 }
 
 // All ON / All OFF: only the modules that are online right now, one relay every STAGGER_DELAY_MS.
@@ -279,6 +295,7 @@ static void modbusTask(void*) {
         case CMD_ALL:     doAll(cmd.val, cmd.src); break;
         case CMD_RESTORE: syncToMask(cmd.mask, RelaySource::Restore, 0xFF, false, true); break;
         case CMD_TOOL:    doTool((MbToolOp)cmd.val, cmd.arg); break;
+        case CMD_BATCH:   syncChannels(cmd.mask, cmd.mask2, cmd.src, true, true); break;
       }
       continue;   // commands have priority over polling
     }
@@ -352,6 +369,11 @@ bool relayToggle(uint8_t ch, RelaySource src) {
   return enqueue({CMD_TOGGLE, ch, 0, 0, 0, src});
 }
 bool relayAll(bool on, RelaySource src) { return enqueue({CMD_ALL, 0, (uint8_t)on, 0, 0, src}); }
+bool relayBatch(uint32_t care, uint32_t onMask, RelaySource src) {
+  care &= (1UL << NUM_RELAYS) - 1;
+  if (!care) return true;
+  return enqueue({CMD_BATCH, 0, 0, 0, care, src, onMask & care});
+}
 void relaysStartRestore(uint32_t mask)  { s_restoring = true; enqueue({CMD_RESTORE, 0, 0, 0, mask, RelaySource::Restore}); }
 
 bool modbusToolRequest(MbToolOp op, uint8_t newId) {

@@ -97,7 +97,8 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></h2>
   <div id="schedInfo" style="margin-bottom:8px"></div>
   <div class="mut">Times are the device's local time. Each row fires once, at the start of its minute, on the selected days.
-   Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.</div>
+   Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.
+   Rows with the same time are switched one relay every 0.5 s (ON and OFF), in relay order.</div>
   <div class="banner" id="schedDirty" style="display:none;margin:10px 0 0">Unsaved changes - click <b>Save</b> or they won't run.</div>
   <table><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
   <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
