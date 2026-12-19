@@ -3,7 +3,6 @@
  *
  * Wire protocol used (matches the vendor documentation for these 8-ch boards, 9600 8N1):
  *   Write single relay : FC05  addr=coil(0..7)  value=0xFF00 (ON) / 0x0000 (OFF)
- *   Write all 8 relays : FC0F  addr=0 qty=8 data=1 byte bitmask
  *   Read relay states  : FC01  addr=0 qty=8
  *   Read board address : slave 0x00, FC03 reg 0x0000 qty 1      -> returns the board's ID
  *   Set board address  : slave 0x00, FC10 reg 0x0000 qty 1 data=newId
@@ -121,15 +120,6 @@ static bool writeCoil(uint8_t ch, bool on) {
   return rc == node.ku8MBSuccess;
 }
 
-static bool writeModuleAll(uint8_t m, uint8_t bits) {
-  uint8_t rc = transact(slaveIdForModule(m), [&]() {
-    node.setTransmitBuffer(0, bits);
-    return node.writeMultipleCoils(0, RELAYS_PER_MODULE);
-  });
-  markModule(m, rc == node.ku8MBSuccess);
-  return rc == node.ku8MBSuccess;
-}
-
 // Returns true and fills `bits` on success.
 static bool readModule(uint8_t m, uint8_t& bits, uint8_t retries = MODBUS_RETRIES) {
   uint8_t rc = transact(slaveIdForModule(m), [&]() { return node.readCoils(0, RELAYS_PER_MODULE); }, retries);
@@ -150,17 +140,17 @@ static void doSet(uint8_t ch, bool on, RelaySource src) {
   }
 }
 
-// Bring the hardware to `desired` with inrush protection:
-//   OFF transitions are done immediately, ON transitions one by one with STAGGER_DELAY_MS between.
-static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules = 0xFF) {
+// Bring the hardware to `desired` with inrush protection.
+//   ON transitions are always done one by one with STAGGER_DELAY_MS between them.
+//   staggerOff     : OFF transitions are staggered too (All OFF); otherwise they are immediate
+//                    (power-up restore: dropping relays out causes no inrush).
+//   rememberOffline: record the target for modules that don't answer, so it is applied when they
+//                    come back (restore). When false (All ON / All OFF) offline modules are left
+//                    completely untouched, including their saved state.
+// Relays already in the wanted state are skipped without any delay.
+static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, bool staggerOff, bool rememberOffline) {
   s_restoring = true;
   uint32_t actual = s_mask;
-  // Record the target for the selected modules even if a module is offline right now,
-  // so it gets applied as soon as that module answers again.
-  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
-    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
-    if (desired & (1UL << ch)) s_desired |= (1UL << ch); else s_desired &= ~(1UL << ch);
-  }
   uint8_t reachable = 0;
   for (uint8_t m = 0; m < NUM_MODULES; m++) {
     if (!(onlyModules & (1 << m))) continue;
@@ -177,41 +167,49 @@ static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules = 
     }
   }
   s_mask = actual;
+
+  // Record the target as the new desired state: for every selected module (restore), or only
+  // for the modules that answered (All ON / All OFF).
+  uint8_t recordFor = rememberOffline ? onlyModules : (onlyModules & reachable);
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
+    if (!(recordFor & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    if (desired & (1UL << ch)) s_desired |= (1UL << ch); else s_desired &= ~(1UL << ch);
+  }
   onlyModules &= reachable;   // don't spend retries/timeouts on boards that are not there
 
-  // 1) switch OFF everything that should be off (no inrush concern)
+  bool firstSwitch = true;
+  auto staggeredSet = [&](uint8_t ch, bool on) {
+    if (!firstSwitch) vTaskDelay(pdMS_TO_TICKS(STAGGER_DELAY_MS));   // gap BETWEEN switches only
+    firstSwitch = false;
+    doSet(ch, on, src);
+  };
+
+  // 1) OFF transitions first
   for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
     if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
     bool want = desired & (1UL << ch), have = actual & (1UL << ch);
-    if (!want && have) doSet(ch, false, src);
+    if (want || !have) continue;
+    if (staggerOff) staggeredSet(ch, false);
+    else            doSet(ch, false, src);
   }
-  // 2) switch ON sequentially with stagger delay
+  // 2) ON transitions, always staggered
   for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
     if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
     bool want = desired & (1UL << ch), have = s_mask & (1UL << ch);
-    if (want && !have) {
-      doSet(ch, true, src);
-      vTaskDelay(pdMS_TO_TICKS(STAGGER_DELAY_MS));
-    }
+    if (want && !have) staggeredSet(ch, true);
   }
   s_restoring = false;
 }
 
+// All ON / All OFF: only the modules that are online right now, one relay every STAGGER_DELAY_MS.
 static void doAll(bool on, RelaySource src) {
-  if (on) {
-    // ALL ON is staggered too: closing 24 contactors at once is exactly the inrush we avoid at boot.
-    syncToMask((1UL << NUM_RELAYS) - 1, src);
+  uint8_t online = s_online;
+  if (!online) {
+    Serial.printf("[MB] All %s ignored: no relay module is online\n", on ? "ON" : "OFF");
     return;
   }
-  for (uint8_t m = 0; m < NUM_MODULES; m++) {
-    if (writeModuleAll(m, 0x00)) {
-      for (uint8_t c = 0; c < RELAYS_PER_MODULE; c++) {
-        uint8_t ch = m * RELAYS_PER_MODULE + c;
-        applyBit(ch, false);
-        emit(ch, false, src);
-      }
-    }
-  }
+  Serial.printf("[MB] All %s on online modules (mask 0x%02X), %d ms stagger\n", on ? "ON" : "OFF", online, STAGGER_DELAY_MS);
+  syncToMask(on ? (1UL << NUM_RELAYS) - 1 : 0, src, online, true, false);
 }
 
 static void doTool(MbToolOp op, uint8_t newId) {
@@ -279,7 +277,7 @@ static void modbusTask(void*) {
         case CMD_SET:     doSet(cmd.ch, cmd.val, cmd.src); break;
         case CMD_TOGGLE:  doSet(cmd.ch, !(s_mask & (1UL << cmd.ch)), cmd.src); break;
         case CMD_ALL:     doAll(cmd.val, cmd.src); break;
-        case CMD_RESTORE: syncToMask(cmd.mask, RelaySource::Restore); break;
+        case CMD_RESTORE: syncToMask(cmd.mask, RelaySource::Restore, 0xFF, false, true); break;
         case CMD_TOOL:    doTool((MbToolOp)cmd.val, cmd.arg); break;
       }
       continue;   // commands have priority over polling
@@ -306,7 +304,7 @@ static void modbusTask(void*) {
       // re-assert the desired state for that module, staggered.
       Serial.printf("[MB] module %u back ONLINE -> re-applying state\n", m + 1);
       lastOfflineTry[m] = 0;
-      syncToMask(s_desired, RelaySource::Restore, 1 << m);
+      syncToMask(s_desired, RelaySource::Restore, 1 << m, false, true);
       continue;
     }
     lastOfflineTry[m] = 0;

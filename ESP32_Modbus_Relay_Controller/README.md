@@ -75,7 +75,7 @@ Frames sent (these match the vendor sheet):
 | Direction | Topic | Payload |
 |---|---|---|
 | → device | `cmnd/<id>/relay/<1..24>` | `ON`, `OFF`, `TOGGLE`, `1`, `0` |
-| → device | `cmnd/<id>/relay/all` | `ON` (staggered 0.5 s) / `OFF` |
+| → device | `cmnd/<id>/relay/all` | `ON` / `OFF`: online boards only, one relay every 0.5 s |
 | → device | `cmnd/<id>/time` | Unix epoch seconds (UTC), or `{"epoch":1766160000}` |
 | → device | `cmnd/<id>/state` | anything: republishes all 24 states |
 | device → | `stat/<id>/relay/<n>` | `ON` / `OFF`, **retained**, published on every confirmed change |
@@ -124,7 +124,7 @@ Changes that happen outside this controller are therefore published too, with so
 
 * Everything is stored in NVS (Preferences): config, schedules, users, relay names, and the last relay state. Relay-state writes are debounced by 2 s to limit flash wear.
 * **Staggered power-up:** after a reboot the controller first reads each board. It switches OFF any relay that should be off, then switches ON the relays that should be on **one at a time, 0.5 s apart**. If the ESP reboots while the boards stay powered, relays that are already correct are not touched.
-* *All ON* is staggered the same way. *All OFF* is instant.
+* *All ON* and *All OFF* (dashboard and MQTT `relay/all`) are staggered the same way, one relay every 0.5 s, and only act on boards that are **online**. Relays already in the target state are skipped without waiting. Offline boards are not touched and keep their saved state, so they don't switch later when they come back.
 * If a board drops offline (for example, its supply is cycled), it is polled every 30 s. When it answers again, its saved state is re-applied with the same stagger.
 * Factory reset: Config → System, or hold the BOOT button (GPIO0) for 10 s.
 
