@@ -1,0 +1,383 @@
+/*
+ * relays.cpp — Modbus RTU relay driver (ModbusMaster library) running in its own FreeRTOS task.
+ *
+ * Wire protocol used (matches the vendor documentation for these 8-ch boards, 9600 8N1):
+ *   Write single relay : FC05  addr=coil(0..7)  value=0xFF00 (ON) / 0x0000 (OFF)
+ *   Write all 8 relays : FC0F  addr=0 qty=8 data=1 byte bitmask
+ *   Read relay states  : FC01  addr=0 qty=8
+ *   Read board address : slave 0x00, FC03 reg 0x0000 qty 1      -> returns the board's ID
+ *   Set board address  : slave 0x00, FC10 reg 0x0000 qty 1 data=newId
+ *                        e.g. 00 10 00 00 00 01 02 00 01 6A 00  (sets ID 0x01)
+ */
+#include "relays.h"
+#include <ModbusMaster.h>
+
+static HardwareSerial RS485(RS485_UART_NUM);
+static ModbusMaster   node;
+
+enum CmdType : uint8_t { CMD_SET, CMD_TOGGLE, CMD_ALL, CMD_RESTORE, CMD_TOOL };
+
+struct RelayCmd {
+  CmdType     type;
+  uint8_t     ch;
+  uint8_t     val;      // on/off, or tool op
+  uint8_t     arg;      // tool: new ID
+  uint32_t    mask;     // restore mask
+  RelaySource src;
+};
+
+static QueueHandle_t   s_cmdQ = nullptr;
+static QueueHandle_t   s_evtQ = nullptr;
+static volatile uint32_t s_mask      = 0;     // confirmed (read back / acknowledged) relay states
+static volatile uint32_t s_desired   = 0;     // what the relays SHOULD be (persisted, re-asserted
+                                              // when an offline module comes back)
+static volatile uint8_t  s_online    = 0;     // bit m = module m answered last transaction
+static volatile bool     s_restoring = false;
+
+static portMUX_TYPE s_toolMux = portMUX_INITIALIZER_UNLOCKED;
+static char         s_toolMsg[256] = "Idle";
+static volatile bool s_toolBusy = false;
+
+// ---------------------------------------------------------------------------------------------
+// RS485 direction control
+// ---------------------------------------------------------------------------------------------
+static void preTx() {
+#if RS485_DE_RE_PIN >= 0
+  digitalWrite(RS485_DE_RE_PIN, HIGH);
+#endif
+}
+static void postTx() {
+  // ModbusMaster calls Serial.flush() (waits for TX shift register empty) before this.
+#if RS485_DE_RE_PIN >= 0
+  digitalWrite(RS485_DE_RE_PIN, LOW);
+#endif
+}
+
+const char* relaySourceName(RelaySource s) {
+  switch (s) {
+    case RelaySource::Web:      return "web";
+    case RelaySource::Mqtt:     return "mqtt";
+    case RelaySource::Schedule: return "schedule";
+    case RelaySource::Restore:  return "restore";
+    case RelaySource::Modbus:   return "modbus";
+    case RelaySource::Button:   return "button";
+  }
+  return "?";
+}
+
+static void setToolMsg(bool busy, const char* fmt, ...) {
+  char buf[sizeof(s_toolMsg)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  portENTER_CRITICAL(&s_toolMux);
+  strlcpy(s_toolMsg, buf, sizeof(s_toolMsg));
+  s_toolBusy = busy;
+  portEXIT_CRITICAL(&s_toolMux);
+  Serial.printf("[MB-TOOL] %s\n", buf);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Low-level transactions (modbus task only)
+// ---------------------------------------------------------------------------------------------
+static inline uint8_t slaveIdForModule(uint8_t m) { return m + 1; }   // modules 0,1,2 -> IDs 1,2,3
+
+static void markModule(uint8_t m, bool ok) {
+  if (ok) { s_online |= (1 << m); }
+  else      s_online &= ~(1 << m);
+}
+
+static void emit(uint8_t ch, bool on, RelaySource src) {
+  RelayEvent ev{ch, on, src};
+  xQueueSend(s_evtQ, &ev, 0);    // drop if loop() is badly behind; state is still correct
+}
+
+static void applyBit(uint8_t ch, bool on) {
+  if (on) { s_mask |=  (1UL << ch); s_desired |=  (1UL << ch); }
+  else    { s_mask &= ~(1UL << ch); s_desired &= ~(1UL << ch); }
+}
+
+// Run a ModbusMaster transaction with retries. `fn` performs one attempt and returns the result code.
+template <typename F>
+static uint8_t transact(uint8_t slave, F fn, uint8_t retries = MODBUS_RETRIES) {
+  uint8_t rc = 0xFF;
+  for (uint8_t attempt = 0; attempt <= retries; attempt++) {
+    node.begin(slave, RS485);
+    while (RS485.available()) RS485.read();       // discard line noise / late replies
+    rc = fn();
+    vTaskDelay(pdMS_TO_TICKS(MODBUS_INTERFRAME_MS));
+    if (rc == node.ku8MBSuccess) break;
+  }
+  return rc;
+}
+
+static bool writeCoil(uint8_t ch, bool on) {
+  uint8_t m = ch / RELAYS_PER_MODULE, coil = ch % RELAYS_PER_MODULE;
+  uint8_t rc = transact(slaveIdForModule(m), [&]() { return node.writeSingleCoil(coil, on ? 1 : 0); });
+  markModule(m, rc == node.ku8MBSuccess);
+  if (rc != node.ku8MBSuccess)
+    Serial.printf("[MB] write relay %u (ID %u coil %u) failed rc=0x%02X\n", ch + 1, m + 1, coil, rc);
+  return rc == node.ku8MBSuccess;
+}
+
+static bool writeModuleAll(uint8_t m, uint8_t bits) {
+  uint8_t rc = transact(slaveIdForModule(m), [&]() {
+    node.setTransmitBuffer(0, bits);
+    return node.writeMultipleCoils(0, RELAYS_PER_MODULE);
+  });
+  markModule(m, rc == node.ku8MBSuccess);
+  return rc == node.ku8MBSuccess;
+}
+
+// Returns true and fills `bits` on success.
+static bool readModule(uint8_t m, uint8_t& bits, uint8_t retries = MODBUS_RETRIES) {
+  uint8_t rc = transact(slaveIdForModule(m), [&]() { return node.readCoils(0, RELAYS_PER_MODULE); }, retries);
+  bool ok = rc == node.ku8MBSuccess;
+  if (ok) bits = node.getResponseBuffer(0) & 0xFF;
+  markModule(m, ok);
+  return ok;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Higher-level operations
+// ---------------------------------------------------------------------------------------------
+static void doSet(uint8_t ch, bool on, RelaySource src) {
+  if (ch >= NUM_RELAYS) return;
+  if (writeCoil(ch, on)) {
+    applyBit(ch, on);
+    emit(ch, on, src);           // confirmed by the board -> publish feedback
+  }
+}
+
+// Bring the hardware to `desired` with inrush protection:
+//   OFF transitions are done immediately, ON transitions one by one with STAGGER_DELAY_MS between.
+static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules = 0xFF) {
+  s_restoring = true;
+  uint32_t actual = s_mask;
+  // Record the target for the selected modules even if a module is offline right now,
+  // so it gets applied as soon as that module answers again.
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
+    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    if (desired & (1UL << ch)) s_desired |= (1UL << ch); else s_desired &= ~(1UL << ch);
+  }
+  uint8_t reachable = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) {
+    if (!(onlyModules & (1 << m))) continue;
+    uint8_t bits;
+    if (readModule(m, bits)) {
+      reachable |= (1 << m);
+      for (uint8_t c = 0; c < RELAYS_PER_MODULE; c++) {
+        uint8_t ch = m * RELAYS_PER_MODULE + c;
+        bool on = bits & (1 << c);
+        if (on) actual |= (1UL << ch); else actual &= ~(1UL << ch);
+      }
+    } else {
+      Serial.printf("[MB] module %u (ID %u) not responding during sync\n", m + 1, m + 1);
+    }
+  }
+  s_mask = actual;
+  onlyModules &= reachable;   // don't spend retries/timeouts on boards that are not there
+
+  // 1) switch OFF everything that should be off (no inrush concern)
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
+    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    bool want = desired & (1UL << ch), have = actual & (1UL << ch);
+    if (!want && have) doSet(ch, false, src);
+  }
+  // 2) switch ON sequentially with stagger delay
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
+    if (!(onlyModules & (1 << (ch / RELAYS_PER_MODULE)))) continue;
+    bool want = desired & (1UL << ch), have = s_mask & (1UL << ch);
+    if (want && !have) {
+      doSet(ch, true, src);
+      vTaskDelay(pdMS_TO_TICKS(STAGGER_DELAY_MS));
+    }
+  }
+  s_restoring = false;
+}
+
+static void doAll(bool on, RelaySource src) {
+  if (on) {
+    // ALL ON is staggered too: closing 24 contactors at once is exactly the inrush we avoid at boot.
+    syncToMask((1UL << NUM_RELAYS) - 1, src);
+    return;
+  }
+  for (uint8_t m = 0; m < NUM_MODULES; m++) {
+    if (writeModuleAll(m, 0x00)) {
+      for (uint8_t c = 0; c < RELAYS_PER_MODULE; c++) {
+        uint8_t ch = m * RELAYS_PER_MODULE + c;
+        applyBit(ch, false);
+        emit(ch, false, src);
+      }
+    }
+  }
+}
+
+static void doTool(MbToolOp op, uint8_t newId) {
+  switch (op) {
+    case MbToolOp::ReadAddress: {
+      setToolMsg(true, "Reading address via broadcast ID 0x00...");
+      uint8_t rc = transact(MODBUS_BROADCAST_ID, []() { return node.readHoldingRegisters(0x0000, 1); });
+      if (rc == node.ku8MBSuccess)
+        setToolMsg(false, "Connected board reports address 0x%02X (%u)", node.getResponseBuffer(0) & 0xFF,
+                   node.getResponseBuffer(0) & 0xFF);
+      else
+        setToolMsg(false, "No answer (rc=0x%02X). Check wiring/A-B polarity, and that exactly one board is connected.", rc);
+      break;
+    }
+    case MbToolOp::SetAddress: {
+      if (newId < 1 || newId > 247) { setToolMsg(false, "Invalid ID %u (1..247)", newId); break; }
+      setToolMsg(true, "Setting address to 0x%02X...", newId);
+      uint8_t rc = transact(MODBUS_BROADCAST_ID, [&]() {
+        node.setTransmitBuffer(0, newId);
+        return node.writeMultipleRegisters(0x0000, 1);
+      }, 0);
+      // Some firmware revisions answer from the NEW address (-> InvalidSlaveID) or not at all.
+      // So we don't trust the reply; verify by reading the address back.
+      vTaskDelay(pdMS_TO_TICKS(200));
+      uint8_t rc2 = transact(MODBUS_BROADCAST_ID, []() { return node.readHoldingRegisters(0x0000, 1); });
+      if (rc2 == node.ku8MBSuccess && (node.getResponseBuffer(0) & 0xFF) == newId)
+        setToolMsg(false, "OK: board address is now 0x%02X. Label it, then connect the next board.", newId);
+      else if (rc2 == node.ku8MBSuccess)
+        setToolMsg(false, "Write rc=0x%02X but board still reports 0x%02X. Is more than one board connected?",
+                   rc, node.getResponseBuffer(0) & 0xFF);
+      else
+        setToolMsg(false, "Write rc=0x%02X, verify failed rc=0x%02X. Power-cycle the board and read again.", rc, rc2);
+      break;
+    }
+    case MbToolOp::Scan: {
+      String found;
+      for (uint8_t id = 1; id <= 8; id++) {
+        setToolMsg(true, "Scanning ID %u/8... found: %s", id, found.length() ? found.c_str() : "none");
+        uint8_t rc = transact(id, []() { return node.readCoils(0, RELAYS_PER_MODULE); }, 0);
+        if (rc == node.ku8MBSuccess) {
+          if (found.length()) found += ", ";
+          found += String(id);
+          if (id <= NUM_MODULES) markModule(id - 1, true);
+        }
+      }
+      setToolMsg(false, "Scan complete. Boards answering on IDs: %s (expected 1, 2, 3)",
+                 found.length() ? found.c_str() : "none");
+      break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modbus task
+// ---------------------------------------------------------------------------------------------
+static void modbusTask(void*) {
+  uint32_t lastPoll = 0;
+  uint8_t  pollModule = 0;
+  uint32_t lastOfflineTry[NUM_MODULES] = {0};
+
+  for (;;) {
+    RelayCmd cmd;
+    if (xQueueReceive(s_cmdQ, &cmd, pdMS_TO_TICKS(50)) == pdTRUE) {
+      switch (cmd.type) {
+        case CMD_SET:     doSet(cmd.ch, cmd.val, cmd.src); break;
+        case CMD_TOGGLE:  doSet(cmd.ch, !(s_mask & (1UL << cmd.ch)), cmd.src); break;
+        case CMD_ALL:     doAll(cmd.val, cmd.src); break;
+        case CMD_RESTORE: syncToMask(cmd.mask, RelaySource::Restore); break;
+        case CMD_TOOL:    doTool((MbToolOp)cmd.val, cmd.arg); break;
+      }
+      continue;   // commands have priority over polling
+    }
+
+    // Periodic read-back: one module per tick, spread over the poll interval.
+    uint32_t now = millis();
+    if (now - lastPoll < MODBUS_POLL_INTERVAL_MS / NUM_MODULES) continue;
+    lastPoll = now;
+    uint8_t m = pollModule;
+    pollModule = (pollModule + 1) % NUM_MODULES;
+
+    bool wasOnline = s_online & (1 << m);
+    if (!wasOnline && now - lastOfflineTry[m] < 30000 && lastOfflineTry[m] != 0) continue; // back off
+    uint8_t bits;
+    bool ok = readModule(m, bits, wasOnline ? MODBUS_RETRIES : 0);
+    if (!ok) {
+      lastOfflineTry[m] = now;
+      if (wasOnline) Serial.printf("[MB] module %u (ID %u) went OFFLINE\n", m + 1, m + 1);
+      continue;
+    }
+    if (!wasOnline && lastOfflineTry[m] != 0) {
+      // Module came back (e.g. its supply was cycled and all relays dropped out):
+      // re-assert the desired state for that module, staggered.
+      Serial.printf("[MB] module %u back ONLINE -> re-applying state\n", m + 1);
+      lastOfflineTry[m] = 0;
+      syncToMask(s_desired, RelaySource::Restore, 1 << m);
+      continue;
+    }
+    lastOfflineTry[m] = 0;
+    // Module online and readable: accept its reported state (detects changes made outside us).
+    for (uint8_t c = 0; c < RELAYS_PER_MODULE; c++) {
+      uint8_t ch = m * RELAYS_PER_MODULE + c;
+      bool on = bits & (1 << c);
+      if (on != (bool)(s_mask & (1UL << ch))) {
+        applyBit(ch, on);
+        emit(ch, on, RelaySource::Modbus);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------------------------
+void relaysBegin() {
+#if RS485_DE_RE_PIN >= 0
+  pinMode(RS485_DE_RE_PIN, OUTPUT);
+  digitalWrite(RS485_DE_RE_PIN, LOW);   // receive mode
+#endif
+  RS485.begin(MODBUS_BAUD, MODBUS_CONFIG, RS485_RX_PIN, RS485_TX_PIN);
+  node.preTransmission(preTx);
+  node.postTransmission(postTx);
+
+  s_cmdQ = xQueueCreate(48, sizeof(RelayCmd));
+  s_evtQ = xQueueCreate(96, sizeof(RelayEvent));
+  // Core 1 alongside loop(); WiFi lives on core 0. Priority just above loop() (1).
+  xTaskCreatePinnedToCore(modbusTask, "modbus", 4096, nullptr, 2, nullptr, 1);
+}
+
+static bool enqueue(const RelayCmd& c) {
+  if (!s_cmdQ) return false;
+  return xQueueSend(s_cmdQ, &c, pdMS_TO_TICKS(10)) == pdTRUE;
+}
+
+bool relayRequest(uint8_t ch, bool on, RelaySource src) {
+  if (ch >= NUM_RELAYS) return false;
+  return enqueue({CMD_SET, ch, (uint8_t)on, 0, 0, src});
+}
+bool relayToggle(uint8_t ch, RelaySource src) {
+  if (ch >= NUM_RELAYS) return false;
+  return enqueue({CMD_TOGGLE, ch, 0, 0, 0, src});
+}
+bool relayAll(bool on, RelaySource src) { return enqueue({CMD_ALL, 0, (uint8_t)on, 0, 0, src}); }
+void relaysStartRestore(uint32_t mask)  { s_restoring = true; enqueue({CMD_RESTORE, 0, 0, 0, mask, RelaySource::Restore}); }
+
+bool modbusToolRequest(MbToolOp op, uint8_t newId) {
+  if (s_toolBusy) return false;
+  setToolMsg(true, "Queued...");
+  return enqueue({CMD_TOOL, 0, (uint8_t)op, newId, 0, RelaySource::Web});
+}
+
+String modbusToolResult() {
+  char buf[sizeof(s_toolMsg)];
+  bool busy;
+  portENTER_CRITICAL(&s_toolMux);
+  strlcpy(buf, s_toolMsg, sizeof(buf));
+  busy = s_toolBusy;
+  portEXIT_CRITICAL(&s_toolMux);
+  String msg(buf);
+  msg.replace("\\", "\\\\");
+  msg.replace("\"", "\\\"");
+  return String("{\"busy\":") + (busy ? "true" : "false") + ",\"msg\":\"" + msg + "\"}";
+}
+
+bool     relayGet(uint8_t ch)        { return ch < NUM_RELAYS && (s_mask & (1UL << ch)); }
+uint32_t relayMask()                 { return s_mask; }
+uint32_t relayDesiredMask()          { return s_desired; }
+bool     moduleOnline(uint8_t m)     { return m < NUM_MODULES && (s_online & (1 << m)); }
+bool     relaysRestoring()           { return s_restoring; }
+bool     relaysPollEvent(RelayEvent& ev) { return s_evtQ && xQueueReceive(s_evtQ, &ev, 0) == pdTRUE; }

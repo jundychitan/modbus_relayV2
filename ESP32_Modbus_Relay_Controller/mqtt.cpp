@@ -1,0 +1,158 @@
+#include "mqtt.h"
+#include "config.h"
+#include "settings.h"
+#include "network.h"
+#include "timekeeping.h"
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <ArduinoJson.h>
+
+static WiFiClient   s_net;
+static PubSubClient s_mqtt(s_net);
+static uint32_t     s_lastAttempt   = 0;
+static uint32_t     s_lastHeartbeat = 0;
+static String       s_cmndPrefix;   // "cmnd/<id>/"
+
+static String topic(const char* kind, const String& leaf) {
+  return String(kind) + "/" + g_cfg.deviceId + "/" + leaf;
+}
+
+static void publishRelayState(uint8_t ch, bool on) {
+  s_mqtt.publish(topic("stat", "relay/" + String(ch + 1)).c_str(), on ? "ON" : "OFF", true);
+}
+
+static void publishAllStates() {
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) publishRelayState(ch, relayGet(ch));
+}
+
+static void publishHeartbeat() {
+  JsonDocument d;
+  d["id"]       = g_cfg.deviceId;
+  d["name"]     = g_cfg.deviceName;
+  d["location"] = g_cfg.location;
+  d["mac"]      = g_macStr;
+  d["fw"]       = FW_VERSION;
+  d["uptime"]   = (uint32_t)(millis() / 1000);
+  d["rssi"]     = networkRssi();
+  d["ip"]       = networkStaIp();
+  d["heap"]     = ESP.getFreeHeap();
+  d["time"]     = timeLocalString();
+  d["epoch"]    = timeIsValid() ? (uint32_t)time(nullptr) : 0;
+  d["relays"]   = relayMask();                      // bit0 = relay 1
+  JsonArray mods = d["modules"].to<JsonArray>();
+  for (uint8_t m = 0; m < NUM_MODULES; m++) mods.add(moduleOnline(m));
+  d["ap"]       = networkApActive();
+  char buf[512];
+  size_t n = serializeJson(d, buf, sizeof(buf));
+  s_mqtt.publish(topic("tele", "heartbeat").c_str(), (const uint8_t*)buf, n, false);
+}
+
+static bool parseOnOff(String p, bool& on, bool& toggle) {
+  p.trim();
+  p.toUpperCase();
+  toggle = false;
+  if (p == "ON" || p == "1" || p == "TRUE")  { on = true;  return true; }
+  if (p == "OFF" || p == "0" || p == "FALSE") { on = false; return true; }
+  if (p == "TOGGLE")                          { toggle = true; return true; }
+  return false;
+}
+
+static void onMessage(char* topicC, uint8_t* payload, unsigned int len) {
+  String t(topicC);
+  String p;
+  p.reserve(len);
+  for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
+  if (!t.startsWith(s_cmndPrefix)) return;
+  String leaf = t.substring(s_cmndPrefix.length());
+  Serial.printf("[MQTT] <- %s : %s\n", t.c_str(), p.c_str());
+
+  if (leaf.startsWith("relay/")) {
+    String which = leaf.substring(6);
+    bool on = false, toggle = false;
+    if (!parseOnOff(p, on, toggle)) return;
+    if (which == "all") {
+      if (!toggle) relayAll(on, RelaySource::Mqtt);
+      return;
+    }
+    int n = which.toInt();
+    if (n < 1 || n > NUM_RELAYS) return;
+    if (toggle) relayToggle(n - 1, RelaySource::Mqtt);
+    else        relayRequest(n - 1, on, RelaySource::Mqtt);
+    // Feedback is published by loop() once the board has acknowledged the write.
+  } else if (leaf == "time") {
+    int64_t epoch = 0;
+    p.trim();
+    if (p.startsWith("{")) {
+      JsonDocument d;
+      if (!deserializeJson(d, p)) epoch = d["epoch"] | (int64_t)0;
+    } else {
+      epoch = atoll(p.c_str());
+    }
+    if (epoch > 100000000000LL) epoch /= 1000;    // accept milliseconds too
+    int r = timeSyncFromEpoch(epoch, "mqtt");
+    String resp = String("{\"result\":\"") + (r > 0 ? "updated" : r == 0 ? "unchanged" : "rejected") +
+                  "\",\"local\":\"" + timeLocalString() + "\"}";
+    s_mqtt.publish(topic("stat", "time").c_str(), resp.c_str());
+  } else if (leaf == "state") {
+    publishAllStates();
+  }
+}
+
+static void tryConnect() {
+  s_mqtt.setServer(g_cfg.mqttHost.c_str(), g_cfg.mqttPort);
+  // Client ID = device ID + MAC tail: unique on the broker even if two units share a Device ID.
+  String clientId = g_cfg.deviceId + "-" + g_macStr.substring(8);
+  String lwt = topic("tele", "LWT");
+  bool ok;
+  if (g_cfg.mqttUser.length())
+    ok = s_mqtt.connect(clientId.c_str(), g_cfg.mqttUser.c_str(), g_cfg.mqttPass.c_str(),
+                        lwt.c_str(), 1, true, "Offline");
+  else
+    ok = s_mqtt.connect(clientId.c_str(), lwt.c_str(), 1, true, "Offline");
+  if (!ok) {
+    Serial.printf("[MQTT] connect to %s:%u failed, state=%d\n", g_cfg.mqttHost.c_str(), g_cfg.mqttPort, s_mqtt.state());
+    return;
+  }
+  Serial.printf("[MQTT] connected as %s\n", clientId.c_str());
+  s_mqtt.publish(lwt.c_str(), "Online", true);
+  s_mqtt.subscribe((s_cmndPrefix + "#").c_str(), 1);
+  publishAllStates();      // bring retained states up to date after an outage
+  publishHeartbeat();
+  s_lastHeartbeat = millis();
+}
+
+void mqttBegin() {
+  s_cmndPrefix = "cmnd/" + g_cfg.deviceId + "/";
+  s_mqtt.setBufferSize(MQTT_BUFFER_SIZE);
+  s_mqtt.setKeepAlive(30);
+  s_mqtt.setSocketTimeout(3);
+  s_mqtt.setCallback(onMessage);
+}
+
+void mqttLoop() {
+  if (!g_cfg.mqttEnabled || g_cfg.mqttHost.isEmpty() || !networkStaConnected()) return;
+  uint32_t now = millis();
+  if (!s_mqtt.connected()) {
+    if (now - s_lastAttempt >= MQTT_RECONNECT_MS || s_lastAttempt == 0) {
+      s_lastAttempt = now;
+      tryConnect();
+    }
+    return;
+  }
+  s_mqtt.loop();
+  if (now - s_lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+    s_lastHeartbeat = now;
+    publishHeartbeat();
+  }
+}
+
+bool mqttConnected() { return s_mqtt.connected(); }
+
+void mqttPublishRelay(const RelayEvent& ev) {
+  if (!s_mqtt.connected()) return;   // states are republished (retained) on reconnect
+  publishRelayState(ev.ch, ev.on);
+  char buf[160];
+  snprintf(buf, sizeof(buf), "{\"relay\":%u,\"state\":\"%s\",\"source\":\"%s\",\"time\":\"%s\"}",
+           ev.ch + 1, ev.on ? "ON" : "OFF", relaySourceName(ev.source), timeLocalString().c_str());
+  s_mqtt.publish(topic("stat", "event").c_str(), buf);
+}
