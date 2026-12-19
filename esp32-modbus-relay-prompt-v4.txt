@@ -1,0 +1,54 @@
+Act as an expert embedded systems developer specializing in ESP32 and industrial automation. Create a comprehensive Arduino IDE sketch for an ESP32-S3 (specifically targeting the Mini/D variants) to control three 8-channel Modbus RTU Relay modules (total 24 channels).
+
+### Multi-Device Environment & Identity:
+- **Unique Identification:** Since multiple identical devices will be deployed on the same network/broker, the device must use its MAC address or a configurable "Client ID" to namespace all communication.
+- **Physical Location Tag:** Include a configurable "Location" string (e.g., "Basement-Panel-A"). This metadata should be displayed prominently on the Web Server dashboard and included in the MQTT heartbeat, but it should not be used as part of the unique identifier or MQTT topic namespace.
+- **MQTT Namespacing:** All MQTT topics (commands, state feedback, heartbeat) must be prefixed with a unique identifier (e.g., `tele/DEVICE_ID/relay/1`).
+- **mDNS Support:** Implement mDNS so each device can be reached via `http://DEVICE_ID.local` in addition to its IP address.
+
+### Hardware Specifications:
+- MCU: ESP32-S3.
+- Communication: RS485 via Hardware Serial (using a MAX485 or similar transceiver).
+- Relays: 3x 8-Channel Modbus RTU Relay boards.
+
+### Functional Requirements:
+
+1. **Modbus RTU Control:**
+   - Implement control for 24 relay channels using the Modbus RTU protocol.
+   - Include a utility function/mode to change the Modbus ID of a connected module. Address the "conflict at startup" issue by providing a way to assign IDs 0x01, 0x02, and 0x03 to the three modules.
+
+2. **Control Logic:**
+   - Triple-redundant control: Local Web Server (manual), Time-based Schedules (on/off), and Remote MQTT commands.
+   - Support for discrete MQTT topics for each relay.
+   - **State Feedback:** Every time a relay changes state (via manual trigger, web interface, timer, or MQTT command), the device must immediately publish an MQTT message to the server confirming its new state.
+
+3. **Time & Monitoring:**
+   - Maintain local time using the internal RTC.
+   - Sync time via MQTT or Web Server. If the received timestamp differs from the local clock by >5 seconds, update the local RTC.
+   - **Heartbeat:** The device must send a periodic heartbeat message (including uptime, RSSI, device ID, and Location) to the remote MQTT server every 10 seconds.
+
+4. **Connectivity & AP_STA Mode:**
+   - On boot, enter WIFI_AP_STA mode.
+   - AP Name: Device MAC Address. Default Password: "12345678" (or 123456 as requested).
+   - If previous credentials exist, connect to the station.
+   - Keep the AP active for 5 minutes after boot, then disable if configured (or keep dual-mode as required).
+
+5. **Web Server Interface:**
+   - **Main Dashboard:** On/Off toggles for all 24 relays. Display the **Physical Location** in the header.
+   - **Scheduler:** Interface to set daily/weekly on/off times for each relay.
+   - **Config Page:** WiFi SSID/Pass setup, MQTT Broker/Port/Credentials, Device ID/Name, Physical Location setting, and Modbus ID assignment.
+   - **User Admin:** Admin can manage users and reset passwords.
+
+6. **User Authentication:**
+   - Two tiers: 'Admin' (full access) and 'User' (control only, no config).
+   - Use secure session-based or basic authentication.
+
+7. **Persistence & Fail-safe:**
+   - Save relay states, schedules, Location, and network settings to Preferences.h or LittleFS.
+   - **Staggered Power-up:** Upon reboot, restore the previous state of all relays with a 0.5-second sequential delay between each activation to prevent current inrush.
+
+### Technical Preferences:
+- Use `ModbusMaster` or `esp32ModbusRTU` library.
+- Use `AsyncWebServer` for the web interface.
+- Use `PubSubClient` for MQTT.
+- Ensure the code is modular, well-commented, and includes necessary library dependencies.
