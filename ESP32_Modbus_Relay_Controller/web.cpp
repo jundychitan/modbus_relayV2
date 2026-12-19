@@ -19,6 +19,8 @@
  *    POST /api/schedules        data=<JSON array>
  *    GET  /api/config           POST /api/config  (saves + reboots)
  *    POST /api/names            n1..n24
+ *    POST /api/wifi/scan        start a scan of nearby WiFi networks
+ *    GET  /api/wifi/scan        {"state":"scanning|done|failed|idle","networks":[{ssid,rssi,ch,open}]}
  *    GET  /api/modbus           POST /api/modbus  op=read|set|scan, id=1..247
  *    GET  /api/users            POST /api/users   user, pass, role=admin|user
  *    POST /api/users/delete     user
@@ -313,6 +315,16 @@ void webBegin() {
   server.on("/api/config", HTTP_GET,  handleGetConfig);
   server.on("/api/config", HTTP_POST, handlePostConfig);
   server.on("/api/names",  HTTP_POST, handleNames);
+
+  server.on("/api/wifi/scan", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    sendJson(r, 200, networkScanJson());
+  });
+  server.on("/api/wifi/scan", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    networkRequestScan();
+    sendOk(r);
+  });
 
   server.on("/api/modbus", HTTP_GET, [](AsyncWebServerRequest* r) {
     if (!requireRole(r, Role::Admin)) return;

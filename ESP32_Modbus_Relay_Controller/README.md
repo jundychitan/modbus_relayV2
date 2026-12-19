@@ -44,7 +44,9 @@ The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition 
 1. Power up. The unit starts in **WIFI_AP_STA** mode. The AP SSID is the MAC address (e.g. `A1B2C3D4E5F6`) and the password is `12345678`.
    (The requested `123456` is not possible: WPA2 needs at least 8 characters.)
 2. Connect to the AP and browse to `http://192.168.4.1`. Log in as **admin / admin**.
-3. Open **Config** and set the WiFi SSID and password, MQTT broker, Device ID, Location and timezone. Click *Save & reboot*.
+3. Open **Config** and set the WiFi network, MQTT broker, Device ID, Location and timezone. Click *Save & reboot*.
+   For WiFi, click **Scan** next to the SSID field to list nearby networks (strongest first, 🔒 = password needed) and click one to fill in its name. You can also type the SSID by hand, which is needed for hidden networks.
+   While the scan runs (a few seconds), a phone connected to the AP may lose the page briefly; it reconnects by itself.
 4. **Change the admin password** on the Account tab. The dashboard keeps showing a warning until you do.
 5. Assign the Modbus addresses (next section).
 

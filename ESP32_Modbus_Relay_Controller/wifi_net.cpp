@@ -3,12 +3,23 @@
 #include "settings.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
+#include <ArduinoJson.h>
 
 static bool     s_apActive   = false;
 static bool     s_mdnsUp     = false;
 static uint32_t s_lastStaTry = 0;
 static bool     s_wasConnected = false;
 static uint32_t s_disconnectedSince = 0;
+
+// ---- WiFi scan state (requested from the async_tcp task, executed in loop()) ----
+enum class ScanState : uint8_t { Idle, Requested, Running, Done, Failed };
+static volatile ScanState s_scanState   = ScanState::Idle;
+static uint32_t           s_scanStarted = 0;
+static uint32_t           s_scanDoneAt  = 0;
+static String             s_scanResult  = "[]";
+static SemaphoreHandle_t  s_scanLock    = nullptr;
+#define SCAN_TIMEOUT_MS   15000
+#define SCAN_MAX_RESULTS  30
 
 static void startAp() {
   if (s_apActive) return;
@@ -41,7 +52,101 @@ static void startMdns() {
   Serial.printf("[MDNS] http://%s.local\n", g_cfg.deviceId.c_str());
 }
 
+// Build a de-duplicated (strongest BSSID per SSID), signal-sorted JSON list from the scan buffer.
+static void collectScan(int n) {
+  struct Net { String ssid; int rssi; int ch; bool open; };
+  Net nets[SCAN_MAX_RESULTS];
+  int count = 0;
+  for (int i = 0; i < n; i++) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;                       // hidden networks: type the name manually
+    int rssi = WiFi.RSSI(i);
+    int k = 0;
+    while (k < count && nets[k].ssid != ssid) k++;
+    if (k < count) {                                    // same SSID seen (mesh / several APs)
+      if (rssi > nets[k].rssi) { nets[k].rssi = rssi; nets[k].ch = WiFi.channel(i); }
+      continue;
+    }
+    if (count >= SCAN_MAX_RESULTS) continue;
+    nets[count++] = { ssid, rssi, WiFi.channel(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN };
+  }
+  // sort by signal strength, strongest first (insertion sort, n <= 30)
+  for (int i = 1; i < count; i++)
+    for (int j = i; j > 0 && nets[j].rssi > nets[j - 1].rssi; j--) std::swap(nets[j], nets[j - 1]);
+
+  JsonDocument doc;
+  JsonArray arr = doc.to<JsonArray>();
+  for (int i = 0; i < count; i++) {
+    JsonObject o = arr.add<JsonObject>();
+    o["ssid"] = nets[i].ssid;
+    o["rssi"] = nets[i].rssi;
+    o["ch"]   = nets[i].ch;
+    o["open"] = nets[i].open;
+  }
+  String out;
+  serializeJson(doc, out);
+  xSemaphoreTake(s_scanLock, portMAX_DELAY);
+  s_scanResult = out;
+  xSemaphoreGive(s_scanLock);
+  Serial.printf("[WIFI] scan found %d networks (%d unique)\n", n, count);
+}
+
+static void scanLoop(uint32_t now) {
+  if (s_scanState == ScanState::Requested) {
+    // A pending STA connection attempt makes the driver refuse to scan, so stop it first;
+    // the normal reconnect logic resumes after the scan.
+    if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);
+    WiFi.scanDelete();
+    int16_t r = WiFi.scanNetworks(true /*async*/, false /*hidden*/);
+    if (r == WIFI_SCAN_FAILED) {
+      Serial.println("[WIFI] scan could not start");
+      s_scanState = ScanState::Failed;
+    } else {
+      s_scanState = ScanState::Running;
+      s_scanStarted = now;
+    }
+    return;
+  }
+  if (s_scanState != ScanState::Running) return;
+  int16_t n = WiFi.scanComplete();
+  if (n >= 0) {
+    collectScan(n);
+    WiFi.scanDelete();
+    s_scanDoneAt = now;
+    s_scanState = ScanState::Done;
+  } else if (n == WIFI_SCAN_FAILED || now - s_scanStarted > SCAN_TIMEOUT_MS) {
+    Serial.println("[WIFI] scan failed");
+    WiFi.scanDelete();
+    s_scanState = ScanState::Failed;
+  } else {
+    return;                                             // still running
+  }
+  s_lastStaTry = now - STA_RETRY_INTERVAL_MS + 1000;    // reconnect STA ~1 s after the scan
+}
+
+void networkRequestScan() {
+  if (s_scanState == ScanState::Requested || s_scanState == ScanState::Running) return;
+  s_scanState = ScanState::Requested;
+}
+
+String networkScanJson() {
+  const char* st = "idle";
+  switch (s_scanState) {
+    case ScanState::Requested:
+    case ScanState::Running: st = "scanning"; break;
+    case ScanState::Done:    st = "done";     break;
+    case ScanState::Failed:  st = "failed";   break;
+    default: break;
+  }
+  xSemaphoreTake(s_scanLock, portMAX_DELAY);
+  String nets = s_scanResult;
+  xSemaphoreGive(s_scanLock);
+  uint32_t age = s_scanDoneAt ? (millis() - s_scanDoneAt) / 1000 : 0;
+  return String("{\"state\":\"") + st + "\",\"age\":" + age + ",\"networks\":" + nets + "}";
+}
+
 void networkBegin() {
+  s_scanLock = xSemaphoreCreateMutex();
   WiFi.persistent(false);              // we store credentials ourselves in NVS
   WiFi.setHostname(g_cfg.deviceId.c_str());
   WiFi.mode(WIFI_AP_STA);
@@ -70,8 +175,11 @@ void networkLoop() {
   }
   s_wasConnected = connected;
 
-  // Station reconnect
-  if (!connected && g_cfg.wifiSsid.length() && now - s_lastStaTry > STA_RETRY_INTERVAL_MS) {
+  scanLoop(now);
+  bool scanning = s_scanState == ScanState::Requested || s_scanState == ScanState::Running;
+
+  // Station reconnect (paused while a scan is in progress)
+  if (!scanning && !connected && g_cfg.wifiSsid.length() && now - s_lastStaTry > STA_RETRY_INTERVAL_MS) {
     s_lastStaTry = now;
     WiFi.disconnect(false, false);
     WiFi.begin(g_cfg.wifiSsid.c_str(), g_cfg.wifiPass.c_str());

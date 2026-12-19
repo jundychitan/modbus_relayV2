@@ -8,6 +8,8 @@
  *    AND the station is connected. If the station is not connected the AP is kept (or
  *    re-enabled) so the unit can never become unreachable.
  *  - mDNS: http://<deviceId>.local, plus an _http._tcp service record with location in TXT.
+ *  - WiFi scan for the Config page: networkRequestScan() can be called from any task (web
+ *    handler); the scan itself is started and collected in networkLoop(), asynchronously.
  */
 #pragma once
 #include <Arduino.h>
@@ -18,3 +20,8 @@ bool   networkStaConnected();
 bool   networkApActive();
 String networkStaIp();
 int    networkRssi();
+
+// Nearby-network scan (non-blocking, about 2-6 s)
+void   networkRequestScan();
+// {"state":"idle|scanning|done|failed","age":<s since result>,"networks":[{"ssid","rssi","ch","open"}]}
+String networkScanJson();
