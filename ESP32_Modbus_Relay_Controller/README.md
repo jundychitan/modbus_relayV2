@@ -1,0 +1,142 @@
+# ESP32-S3 24-Channel Modbus RTU Relay Controller
+
+Firmware for an ESP32-S3 (Mini / D variants) that drives **three 8-channel Modbus RTU relay boards**
+(24 relays) through an RS485 transceiver. You can control it from a local web UI, from schedules and
+over MQTT. Every unit names itself after its own MAC address, so many identical controllers can share
+one network and one broker.
+
+## 1. Wiring
+
+```
+ESP32-S3            MAX485 module                Relay boards (daisy-chained)
+GPIO17 (TX) ──────► DI
+GPIO18 (RX) ◄────── RO
+GPIO21      ──────► DE + RE (tied)               A ─── A ─── A
+3V3 / GND   ──────► VCC / GND                    B ─── B ─── B
+                    A / B  ──────────────────────┘   (120 Ω termination at the far end)
+```
+
+* Change the pins in `config.h` (`RS485_RX_PIN`, `RS485_TX_PIN`, `RS485_DE_RE_PIN`).
+* With an **auto-direction** RS485 board (one that has no DE/RE pin), set `RS485_DE_RE_PIN` to `-1`.
+* Many MAX485 modules are 5 V parts. Use a 3.3 V-tolerant transceiver (MAX3485 or SP3485), or level-shift the RO line.
+* Join the RS485 GND / reference of all boards together.
+
+## 2. Libraries (Arduino Library Manager)
+
+| Library | Author | Tested version |
+|---|---|---|
+| ModbusMaster | Doc Walker | 2.0.1 |
+| PubSubClient | Nick O'Leary | 2.8 |
+| ESP Async WebServer | ESP32Async | 3.13.0 |
+| Async TCP | ESP32Async | 3.6.1 |
+| ArduinoJson | Benoit Blanchon | 7.4.2 |
+
+Board package: **esp32 by Espressif, 3.1.x** (built and tested against 3.1.1).
+Board: *ESP32S3 Dev Module* (or your exact board). Set **USB CDC On Boot: Enabled**.
+The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition scheme (1.3 MB app).
+
+## 3. First boot
+
+1. Power up. The unit starts in **WIFI_AP_STA** mode. The AP SSID is the MAC address (e.g. `A1B2C3D4E5F6`) and the password is `12345678`.
+   (The requested `123456` is not possible: WPA2 needs at least 8 characters.)
+2. Connect to the AP and browse to `http://192.168.4.1`. Log in as **admin / admin**.
+3. Open **Config** and set the WiFi SSID and password, MQTT broker, Device ID, Location and timezone. Click *Save & reboot*.
+4. **Change the admin password** on the Account tab. The dashboard keeps showing a warning until you do.
+5. Assign the Modbus addresses (next section).
+
+The AP stays up for 5 minutes after boot. After that it is turned off, but only if *AP auto-off* is enabled **and**
+the station is connected. If the station connection is down for 60 s, the AP comes back by itself.
+This way the unit can never become unreachable.
+
+## 4. Modbus address assignment (fixing the "conflict at startup" problem)
+
+All boards ship with the same address, so three of them on one bus collide. The address command goes to the
+broadcast address `0x00`, which **every** connected board obeys. Assign addresses one board at a time:
+
+1. Connect **only one** board to the bus.
+2. Go to Config → *Modbus address assignment* → **Read address**.
+3. Click **Set ID 1** (relays 1-8), **Set ID 2** (relays 9-16) or **Set ID 3** (relays 17-24). The firmware reads the address back to verify it.
+4. Label the board, disconnect it, and repeat for the next one.
+5. Connect all three boards and click **Scan**. It should report IDs `1, 2, 3`.
+
+Frames sent (these match the vendor sheet):
+`00 10 00 00 00 01 02 00 01 6A 00` sets ID 1, `00 03 00 00 00 01 85 DB` reads the address.
+
+## 5. MQTT API
+
+`<id>` is the Device ID (default `relay-` followed by the last 6 MAC hex digits). The Location is **not** part of any topic.
+
+| Direction | Topic | Payload |
+|---|---|---|
+| → device | `cmnd/<id>/relay/<1..24>` | `ON`, `OFF`, `TOGGLE`, `1`, `0` |
+| → device | `cmnd/<id>/relay/all` | `ON` (staggered 0.5 s) / `OFF` |
+| → device | `cmnd/<id>/time` | Unix epoch seconds (UTC), or `{"epoch":1766160000}` |
+| → device | `cmnd/<id>/state` | anything: republishes all 24 states |
+| device → | `stat/<id>/relay/<n>` | `ON` / `OFF`, **retained**, published on every confirmed change |
+| device → | `stat/<id>/event` | `{"relay":5,"state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
+| device → | `stat/<id>/time` | `{"result":"updated\|unchanged\|rejected","local":"..."}` |
+| device → | `tele/<id>/heartbeat` | every 10 s: `id, name, location, mac, fw, uptime, rssi, ip, heap, time, epoch, relays (bitmask), modules[], ap` |
+| device → | `tele/<id>/LWT` | `Online` / `Offline` (retained, Last Will) |
+
+Example:
+```bash
+mosquitto_pub -h broker -t cmnd/relay-a1b2c3/relay/5 -m ON
+```
+```bash
+mosquitto_sub -h broker -v -t 'stat/relay-a1b2c3/#' -t 'tele/relay-a1b2c3/#'
+```
+
+Feedback goes out **only after the relay board has acknowledged** the Modbus write. If a write fails (for example,
+the board is offline), no state change is published. The firmware also reads back every board's coils every 5 s.
+Changes that happen outside this controller are therefore published too, with source `modbus`.
+
+## 6. Time
+
+* The internal RTC is used for schedules. Set the local timezone with a POSIX TZ string in Config.
+* Sources: MQTT `cmnd/<id>/time`, the web UI (the browser clock is pushed automatically on every dashboard load, or with *Sync time*), and optionally NTP.
+* An external timestamp is only applied when it differs from the RTC by **more than 5 s**.
+* Schedules do not run until the clock has been set once.
+
+## 7. Web UI and roles
+
+| | Admin | User |
+|---|---|---|
+| Dashboard: toggle relays, All ON/OFF | ✔ | ✔ |
+| View schedules | ✔ | ✔ |
+| Edit schedules | ✔ | ✖ |
+| Config, relay names, Modbus tools, reboot, factory reset | ✔ | ✖ |
+| User admin (add, delete, reset password, change role) | ✔ | ✖ |
+| Change own password | ✔ | ✔ |
+
+* Sessions: a random 128-bit token in an `HttpOnly; SameSite=Strict` cookie, with a 30-minute idle timeout.
+* Passwords are stored as salted SHA-256 hashes.
+* After 5 failed logins, logins are blocked for 30 s.
+* The last admin cannot be deleted or demoted.
+* The page is served over plain HTTP, so keep the controller on a trusted or segmented network.
+
+## 8. Persistence and fail-safe
+
+* Everything is stored in NVS (Preferences): config, schedules, users, relay names, and the last relay state. Relay-state writes are debounced by 2 s to limit flash wear.
+* **Staggered power-up:** after a reboot the controller first reads each board. It switches OFF any relay that should be off, then switches ON the relays that should be on **one at a time, 0.5 s apart**. If the ESP reboots while the boards stay powered, relays that are already correct are not touched.
+* *All ON* is staggered the same way. *All OFF* is instant.
+* If a board drops offline (for example, its supply is cycled), it is polled every 30 s. When it answers again, its saved state is re-applied with the same stagger.
+* Factory reset: Config → System, or hold the BOOT button (GPIO0) for 10 s.
+
+## 9. Code layout
+
+| File | Purpose |
+|---|---|
+| `ESP32_Modbus_Relay_Controller.ino` | setup/loop, event → MQTT feedback, debounced save |
+| `config.h` | pins, timing, limits |
+| `settings.*` | NVS persistence |
+| `relays.*` | Modbus task (sole owner of RS485), command and event queues, restore, address tool |
+| `scheduler.*` | daily/weekly events |
+| `timekeeping.*` | RTC, timezone, >5 s drift rule |
+| `network.*` | AP_STA, AP window, mDNS (`http://<id>.local`) |
+| `mqtt.*` | topics, heartbeat, LWT |
+| `auth.*` | users and sessions |
+| `web.*`, `web_pages.h` | HTTP API and embedded single-page UI (no CDN, so it works on the AP network) |
+
+**Concurrency:** web handlers run in the AsyncTCP task and only *enqueue* commands. A dedicated FreeRTOS task
+owns the RS485 bus. ModbusMaster's fixed 2 s timeout for an offline board therefore never stalls the web UI or MQTT.
+Confirmed changes come back to `loop()` through a queue, and `loop()` publishes them with PubSubClient (which is not thread-safe).

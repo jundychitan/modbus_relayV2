@@ -1,0 +1,350 @@
+/*
+ * web.cpp — HTTP server.
+ *
+ * All POST bodies are application/x-www-form-urlencoded. All API responses are JSON.
+ *
+ *  Public
+ *    GET  /login                login page
+ *    POST /api/login            user, pass            -> sets SID cookie
+ *    POST /api/logout
+ *  Any logged-in user (User or Admin)
+ *    GET  /                     app
+ *    GET  /api/state            live status (relays, modules, time, identity, location)
+ *    POST /api/relay            ch=1..24, state=on|off|toggle
+ *    POST /api/all              state=on|off
+ *    POST /api/time             epoch=<unix seconds UTC>   (applied if drift > 5 s)
+ *    GET  /api/schedules
+ *    POST /api/password         old, new              (own password)
+ *  Admin only
+ *    POST /api/schedules        data=<JSON array>
+ *    GET  /api/config           POST /api/config  (saves + reboots)
+ *    POST /api/names            n1..n24
+ *    GET  /api/modbus           POST /api/modbus  op=read|set|scan, id=1..247
+ *    GET  /api/users            POST /api/users   user, pass, role=admin|user
+ *    POST /api/users/delete     user
+ *    POST /api/reboot           POST /api/factory-reset
+ */
+#include "web.h"
+#include "web_pages.h"
+#include "config.h"
+#include "settings.h"
+#include "relays.h"
+#include "scheduler.h"
+#include "timekeeping.h"
+#include "auth.h"
+#include "network.h"
+#include "mqtt.h"
+#include <ESPAsyncWebServer.h>
+#include <ArduinoJson.h>
+
+static AsyncWebServer server(HTTP_PORT);
+static volatile uint32_t s_rebootAt = 0;
+static volatile bool     s_factoryReset = false;
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+static String param(AsyncWebServerRequest* r, const char* name) {
+  if (r->hasParam(name, true))  return r->getParam(name, true)->value();
+  if (r->hasParam(name, false)) return r->getParam(name, false)->value();
+  return String();
+}
+
+static String sessionToken(AsyncWebServerRequest* r) {
+  if (!r->hasHeader("Cookie")) return String();
+  String c = r->header("Cookie");
+  int i = c.indexOf("SID=");
+  if (i < 0) return String();
+  int e = c.indexOf(';', i);
+  return c.substring(i + 4, e < 0 ? c.length() : e);
+}
+
+static void sendJson(AsyncWebServerRequest* r, int code, const String& body) {
+  AsyncWebServerResponse* resp = r->beginResponse(code, "application/json", body);
+  resp->addHeader("Cache-Control", "no-store");
+  r->send(resp);
+}
+
+static void sendOk(AsyncWebServerRequest* r)                   { sendJson(r, 200, "{\"ok\":true}"); }
+static void sendErr(AsyncWebServerRequest* r, int code, const String& msg) {
+  String m = msg;
+  m.replace("\"", "'");
+  sendJson(r, code, "{\"ok\":false,\"error\":\"" + m + "\"}");
+}
+
+// Returns true if the caller has at least `need`. Otherwise sends 401/403 and returns false.
+static bool requireRole(AsyncWebServerRequest* r, Role need, SessionInfo* out = nullptr) {
+  SessionInfo s = authCheck(sessionToken(r));
+  if (s.role == Role::None) { sendErr(r, 401, "login required"); return false; }
+  if ((uint8_t)s.role < (uint8_t)need) { sendErr(r, 403, "admin rights required"); return false; }
+  if (out) *out = s;
+  return true;
+}
+
+static void scheduleReboot(uint32_t inMs) { s_rebootAt = millis() + inMs; if (!s_rebootAt) s_rebootAt = 1; }
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------
+static void handleState(AsyncWebServerRequest* r) {
+  SessionInfo s;
+  if (!requireRole(r, Role::User, &s)) return;
+  JsonDocument d;
+  d["id"]        = g_cfg.deviceId;
+  d["name"]      = g_cfg.deviceName;
+  d["location"]  = g_cfg.location;
+  d["mac"]       = g_macStr;
+  d["fw"]        = FW_VERSION;
+  d["time"]      = timeLocalString();
+  d["timeValid"] = timeIsValid();
+  d["uptime"]    = (uint32_t)(millis() / 1000);
+  d["rssi"]      = networkRssi();
+  d["ip"]        = networkStaIp();
+  d["ap"]        = networkApActive();
+  d["mqtt"]      = mqttConnected();
+  d["mqttEn"]    = g_cfg.mqttEnabled;
+  d["restoring"] = relaysRestoring();
+  d["user"]      = s.user;
+  d["role"]      = s.role == Role::Admin ? "admin" : "user";
+  d["defaultPw"] = authUsingDefaultPassword();
+  JsonArray rel = d["relays"].to<JsonArray>();
+  JsonArray nam = d["names"].to<JsonArray>();
+  for (uint8_t i = 0; i < NUM_RELAYS; i++) { rel.add(relayGet(i) ? 1 : 0); nam.add(g_relayNames[i]); }
+  JsonArray mod = d["modules"].to<JsonArray>();
+  for (uint8_t m = 0; m < NUM_MODULES; m++) mod.add(moduleOnline(m));
+  String out;
+  serializeJson(d, out);
+  sendJson(r, 200, out);
+}
+
+static void handleRelay(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::User)) return;
+  int ch = param(r, "ch").toInt();
+  String st = param(r, "state");
+  st.toLowerCase();
+  if (ch < 1 || ch > NUM_RELAYS) return sendErr(r, 400, "ch must be 1..24");
+  bool ok;
+  if      (st == "toggle") ok = relayToggle(ch - 1, RelaySource::Web);
+  else if (st == "on" || st == "1")  ok = relayRequest(ch - 1, true,  RelaySource::Web);
+  else if (st == "off" || st == "0") ok = relayRequest(ch - 1, false, RelaySource::Web);
+  else return sendErr(r, 400, "state must be on|off|toggle");
+  ok ? sendOk(r) : sendErr(r, 503, "command queue full");
+}
+
+static void handleAll(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::User)) return;
+  String st = param(r, "state");
+  st.toLowerCase();
+  if (st != "on" && st != "off") return sendErr(r, 400, "state must be on|off");
+  relayAll(st == "on", RelaySource::Web) ? sendOk(r) : sendErr(r, 503, "command queue full");
+}
+
+static void handleTime(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::User)) return;
+  int64_t epoch = atoll(param(r, "epoch").c_str());
+  int res = timeSyncFromEpoch(epoch, "web");
+  sendJson(r, res < 0 ? 400 : 200,
+           String("{\"ok\":") + (res >= 0 ? "true" : "false") + ",\"result\":\"" +
+           (res > 0 ? "updated" : res == 0 ? "unchanged" : "rejected") + "\",\"time\":\"" + timeLocalString() + "\"}");
+}
+
+static void handleGetConfig(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  JsonDocument d;
+  d["deviceId"]   = g_cfg.deviceId;
+  d["deviceName"] = g_cfg.deviceName;
+  d["location"]   = g_cfg.location;
+  d["ssid"]       = g_cfg.wifiSsid;
+  d["apAutoOff"]  = g_cfg.apAutoOff;
+  d["mqttEn"]     = g_cfg.mqttEnabled;
+  d["mqttHost"]   = g_cfg.mqttHost;
+  d["mqttPort"]   = g_cfg.mqttPort;
+  d["mqttUser"]   = g_cfg.mqttUser;
+  d["tz"]         = g_cfg.tz;
+  d["ntp"]        = g_cfg.ntpServer;
+  d["restore"]    = g_cfg.restoreOnBoot;
+  d["mac"]        = g_macStr;
+  d["defaultId"]  = defaultDeviceId();
+  // Secrets are never sent back; blank field in the form = keep current value.
+  d["wifiPassSet"] = g_cfg.wifiPass.length() > 0;
+  d["mqttPassSet"] = g_cfg.mqttPass.length() > 0;
+  String out;
+  serializeJson(d, out);
+  sendJson(r, 200, out);
+}
+
+static void handlePostConfig(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  String apPass = param(r, "apPass");
+  if (apPass.length() && apPass.length() < 8) return sendErr(r, 400, "AP password must be at least 8 characters");
+  int port = param(r, "mqttPort").toInt();
+  if (port < 1 || port > 65535) return sendErr(r, 400, "invalid MQTT port");
+
+  String id = param(r, "deviceId");
+  g_cfg.deviceId    = sanitizeDeviceId(id.length() ? id : defaultDeviceId());
+  g_cfg.deviceName  = param(r, "deviceName");
+  g_cfg.location    = param(r, "location");
+  g_cfg.wifiSsid    = param(r, "ssid");
+  if (param(r, "wifiPass").length()) g_cfg.wifiPass = param(r, "wifiPass");
+  if (param(r, "clearWifiPass") == "1") g_cfg.wifiPass = "";
+  if (apPass.length()) g_cfg.apPass = apPass;
+  g_cfg.apAutoOff   = param(r, "apAutoOff") == "1";
+  g_cfg.mqttEnabled = param(r, "mqttEn") == "1";
+  g_cfg.mqttHost    = param(r, "mqttHost");
+  g_cfg.mqttPort    = port;
+  g_cfg.mqttUser    = param(r, "mqttUser");
+  if (param(r, "mqttPass").length()) g_cfg.mqttPass = param(r, "mqttPass");
+  if (param(r, "clearMqttPass") == "1") g_cfg.mqttPass = "";
+  g_cfg.tz          = param(r, "tz").length() ? param(r, "tz") : String(DEFAULT_TZ);
+  g_cfg.ntpServer   = param(r, "ntp");
+  g_cfg.restoreOnBoot = param(r, "restore") == "1";
+  settingsSave();
+  Serial.println("[WEB] configuration saved, rebooting");
+  sendJson(r, 200, "{\"ok\":true,\"reboot\":true,\"deviceId\":\"" + g_cfg.deviceId + "\"}");
+  scheduleReboot(1500);
+}
+
+static void handleNames(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  for (int i = 0; i < NUM_RELAYS; i++) {
+    String key = "n" + String(i + 1);
+    String v = param(r, key.c_str());
+    v.trim();
+    if (v.length() > 24) v = v.substring(0, 24);
+    g_relayNames[i] = v;
+  }
+  saveRelayNames();
+  sendOk(r);
+}
+
+static void handleModbusPost(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  String op = param(r, "op");
+  bool ok;
+  if      (op == "read") ok = modbusToolRequest(MbToolOp::ReadAddress);
+  else if (op == "scan") ok = modbusToolRequest(MbToolOp::Scan);
+  else if (op == "set") {
+    int id = param(r, "id").toInt();
+    if (id < 1 || id > 247) return sendErr(r, 400, "id must be 1..247");
+    ok = modbusToolRequest(MbToolOp::SetAddress, id);
+  } else return sendErr(r, 400, "op must be read|set|scan");
+  ok ? sendOk(r) : sendErr(r, 409, "a Modbus tool operation is already running");
+}
+
+static void handleUsersPost(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  String err;
+  Role role = param(r, "role") == "admin" ? Role::Admin : Role::User;
+  authUpsertUser(param(r, "user"), param(r, "pass"), role, err) ? sendOk(r) : sendErr(r, 400, err);
+}
+
+static void handleUsersDelete(AsyncWebServerRequest* r) {
+  SessionInfo s;
+  if (!requireRole(r, Role::Admin, &s)) return;
+  String err;
+  authDeleteUser(param(r, "user"), s.user, err) ? sendOk(r) : sendErr(r, 400, err);
+}
+
+static void handlePassword(AsyncWebServerRequest* r) {
+  SessionInfo s;
+  if (!requireRole(r, Role::User, &s)) return;
+  String err;
+  authChangeOwnPassword(s.user, param(r, "old"), param(r, "new"), err) ? sendOk(r) : sendErr(r, 400, err);
+}
+
+static void handleLogin(AsyncWebServerRequest* r) {
+  String token = authLogin(param(r, "user"), param(r, "pass"), r->client()->remoteIP().toString());
+  if (token.isEmpty()) return sendErr(r, 401, "invalid credentials (or too many attempts - wait 30 s)");
+  AsyncWebServerResponse* resp = r->beginResponse(200, "application/json", "{\"ok\":true}");
+  resp->addHeader("Set-Cookie", "SID=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+  resp->addHeader("Cache-Control", "no-store");
+  r->send(resp);
+}
+
+static void handleLogout(AsyncWebServerRequest* r) {
+  authLogout(sessionToken(r));
+  AsyncWebServerResponse* resp = r->beginResponse(200, "application/json", "{\"ok\":true}");
+  resp->addHeader("Set-Cookie", "SID=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+  r->send(resp);
+}
+
+static void sendPage(AsyncWebServerRequest* r, const char* page) {
+  AsyncWebServerResponse* resp = r->beginResponse(200, "text/html", (const uint8_t*)page, strlen(page));
+  resp->addHeader("Cache-Control", "no-store");
+  r->send(resp);
+}
+
+// ---------------------------------------------------------------------------------------------
+void webBegin() {
+  server.on("/login", HTTP_GET, [](AsyncWebServerRequest* r) { sendPage(r, LOGIN_HTML); });
+  server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (authCheck(sessionToken(r)).role == Role::None) { r->redirect("/login"); return; }
+    sendPage(r, APP_HTML);
+  });
+
+  server.on("/api/login",  HTTP_POST, handleLogin);
+  server.on("/api/logout", HTTP_POST, handleLogout);
+
+  server.on("/api/state",  HTTP_GET,  handleState);
+  server.on("/api/relay",  HTTP_POST, handleRelay);
+  server.on("/api/all",    HTTP_POST, handleAll);
+  server.on("/api/time",   HTTP_POST, handleTime);
+  server.on("/api/password", HTTP_POST, handlePassword);
+
+  server.on("/api/schedules", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::User)) return;
+    sendJson(r, 200, schedulesToJson());
+  });
+  server.on("/api/schedules", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    String err;
+    schedulesFromJson(param(r, "data"), err) ? sendOk(r) : sendErr(r, 400, err);
+  });
+
+  server.on("/api/config", HTTP_GET,  handleGetConfig);
+  server.on("/api/config", HTTP_POST, handlePostConfig);
+  server.on("/api/names",  HTTP_POST, handleNames);
+
+  server.on("/api/modbus", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    sendJson(r, 200, modbusToolResult());
+  });
+  server.on("/api/modbus", HTTP_POST, handleModbusPost);
+
+  server.on("/api/users", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    sendJson(r, 200, authUsersJson());
+  });
+  // Register the more specific path first: "/api/users" would also match "/api/users/delete".
+  server.on("/api/users/delete", HTTP_POST, handleUsersDelete);
+  server.on("/api/users", HTTP_POST, handleUsersPost);
+
+  server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    sendOk(r);
+    scheduleReboot(1000);
+  });
+  server.on("/api/factory-reset", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!requireRole(r, Role::Admin)) return;
+    sendOk(r);
+    s_factoryReset = true;
+    scheduleReboot(1000);
+  });
+
+  server.onNotFound([](AsyncWebServerRequest* r) { r->send(404, "text/plain", "Not found"); });
+  server.begin();
+  Serial.printf("[WEB] server listening on port %d\n", HTTP_PORT);
+}
+
+void webLoop() {
+  if (s_rebootAt && (int32_t)(millis() - s_rebootAt) >= 0) {
+    if (s_factoryReset) {
+      Serial.println("[WEB] FACTORY RESET");
+      settingsFactoryReset();
+    } else {
+      saveRelayStateMask(relayDesiredMask());   // flush pending (debounced) relay state
+    }
+    delay(100);
+    ESP.restart();
+  }
+}

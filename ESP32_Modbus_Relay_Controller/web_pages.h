@@ -1,0 +1,298 @@
+/*
+ * web_pages.h — Embedded HTML/CSS/JS (no external CDN: works on the isolated AP network).
+ */
+#pragma once
+
+static const char LOGIN_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay Controller - Login</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0;
+display:flex;align-items:center;justify-content:center;min-height:100vh}
+form{background:#1e293b;padding:32px;border-radius:12px;width:300px;box-shadow:0 10px 30px #0006}
+h1{font-size:20px;margin:0 0 20px}label{display:block;font-size:13px;color:#94a3b8;margin:12px 0 4px}
+input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:15px}
+button{margin-top:20px;width:100%;padding:11px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
+#err{color:#f87171;font-size:13px;min-height:18px;margin-top:12px}
+</style></head><body>
+<form id="f"><h1>&#9889; Relay Controller</h1>
+<label>Username</label><input name="user" autocomplete="username" required autofocus>
+<label>Password</label><input name="pass" type="password" autocomplete="current-password" required>
+<button>Sign in</button><div id="err"></div></form>
+<script>
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();
+ const r=await fetch('/api/login',{method:'POST',body:new URLSearchParams(new FormData(e.target))});
+ if(r.ok)location='/';else{const j=await r.json().catch(()=>({}));document.getElementById('err').textContent=j.error||'Login failed';}};
+</script></body></html>)rawliteral";
+
+static const char APP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay Controller</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--mut:#94a3b8;--txt:#e2e8f0;--on:#16a34a;--acc:#2563eb;--warn:#b45309;--bad:#dc2626}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 20px}
+.loc{font-size:26px;font-weight:700;letter-spacing:.3px}
+.sub{color:var(--mut);font-size:13px;margin-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mut)}
+.chip.ok{color:#4ade80;border-color:#166534}.chip.bad{color:#f87171;border-color:#7f1d1d}
+nav{display:flex;gap:4px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
+nav a{padding:11px 14px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+nav a.act{color:var(--txt);border-color:var(--acc)}
+main{padding:20px;max-width:1100px;margin:auto}
+section{display:none}section.act{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.relay{border:1px solid var(--line);background:var(--bg);color:var(--txt);border-radius:10px;padding:12px 10px;text-align:left;cursor:pointer;transition:.15s}
+.relay .n{font-size:12px;color:var(--mut)}.relay .s{font-size:18px;font-weight:700;margin-top:4px}
+.relay.on{background:#14532d;border-color:var(--on)}.relay.pend{opacity:.55}
+.relay .nm{font-size:13px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.b{padding:8px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;cursor:pointer;font-size:14px}
+button.b.sec{background:#475569}button.b.bad{background:var(--bad)}button.b.ok{background:var(--on)}
+button.b:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.banner{background:var(--warn);padding:10px 14px;border-radius:8px;margin-bottom:16px}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input,select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:14px}
+input.w{width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+@media(max-width:640px){.two{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;white-space:nowrap}
+.mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}
+pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;font-size:13px}
+.adm{display:none}body.admin .adm{display:block}body.admin a.adm{display:inline-block}
+</style></head><body>
+<header>
+ <div class="loc" id="hLoc">&nbsp;</div>
+ <div class="sub" id="hSub"></div>
+ <div class="chips" id="chips"></div>
+</header>
+<nav>
+ <a data-t="dash" class="act">Dashboard</a><a data-t="sched">Schedules</a>
+ <a data-t="cfg" class="adm">Config</a><a data-t="users" class="adm">Users</a><a data-t="acct">Account</a>
+</nav>
+<main>
+<div class="banner" id="pwWarn" style="display:none">&#9888; The default admin password is still in use. Change it on the Account tab.</div>
+
+<!-- DASHBOARD -->
+<section id="dash" class="act">
+ <div class="card"><h2>All relays <span class="row">
+  <button class="b ok" onclick="allRelays('on')">All ON (staggered)</button>
+  <button class="b sec" onclick="allRelays('off')">All OFF</button></span></h2>
+  <div class="mut" id="restoreMsg"></div></div>
+ <div id="modules"></div>
+</section>
+
+<!-- SCHEDULES -->
+<section id="sched">
+ <div class="card"><h2>Schedules <span class="row adm" style="display:none" id="schedBtns">
+  <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></h2>
+  <div class="mut">Local device time (see TZ in Config). Each row fires once at the given minute on the selected days.
+   Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.</div>
+  <table><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th></th></tr></thead>
+  <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
+</section>
+
+<!-- CONFIG (admin) -->
+<section id="cfg">
+ <form class="card" id="cfgForm"><h2>Device configuration <button class="b">Save &amp; reboot</button></h2>
+  <div class="two">
+   <div><label class="f">Device ID (MQTT namespace + http://ID.local) — a-z 0-9 -</label><input class="w" name="deviceId">
+    <div class="mut" id="defId"></div></div>
+   <div><label class="f">Device name (display)</label><input class="w" name="deviceName"></div>
+   <div><label class="f">Physical location (display + heartbeat only)</label><input class="w" name="location" placeholder="Basement-Panel-A"></div>
+   <div><label class="f">Restore relay states at power-up (0.5 s stagger)</label>
+    <select name="restore"><option value="1">Yes</option><option value="0">No (all OFF)</option></select></div>
+  </div>
+  <h2 style="margin-top:18px">WiFi</h2>
+  <div class="two">
+   <div><label class="f">Station SSID</label><input class="w" name="ssid"></div>
+   <div><label class="f">Station password <span id="wpSet"></span></label><input class="w" name="wifiPass" type="password" placeholder="leave blank to keep">
+    <label class="mut"><input type="checkbox" name="clearWifiPass" value="1"> clear</label></div>
+   <div><label class="f">AP password (SSID = MAC, min 8 chars)</label><input class="w" name="apPass" type="password" placeholder="leave blank to keep"></div>
+   <div><label class="f">Disable AP 5 min after boot (only when STA connected)</label>
+    <select name="apAutoOff"><option value="1">Yes</option><option value="0">No, keep AP+STA</option></select></div>
+  </div>
+  <h2 style="margin-top:18px">MQTT</h2>
+  <div class="two">
+   <div><label class="f">Enabled</label><select name="mqttEn"><option value="1">Yes</option><option value="0">No</option></select></div>
+   <div><label class="f">Broker host / IP</label><input class="w" name="mqttHost"></div>
+   <div><label class="f">Port</label><input class="w" name="mqttPort" type="number" min="1" max="65535"></div>
+   <div><label class="f">Username</label><input class="w" name="mqttUser"></div>
+   <div><label class="f">Password <span id="mpSet"></span></label><input class="w" name="mqttPass" type="password" placeholder="leave blank to keep">
+    <label class="mut"><input type="checkbox" name="clearMqttPass" value="1"> clear</label></div>
+  </div>
+  <h2 style="margin-top:18px">Time</h2>
+  <div class="two">
+   <div><label class="f">POSIX timezone (e.g. UTC0, CET-1CEST,M3.5.0,M10.5.0/3, PST8PDT,M3.2.0,M11.1.0, PHT-8)</label><input class="w" name="tz"></div>
+   <div><label class="f">NTP server (optional)</label><input class="w" name="ntp" placeholder="pool.ntp.org"></div>
+  </div>
+  <div class="msg" id="cfgMsg"></div>
+ </form>
+
+ <form class="card" id="namesForm"><h2>Relay names <button class="b">Save names</button></h2>
+  <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div></form>
+
+ <div class="card"><h2>Modbus address assignment</h2>
+  <div class="mut">All boards ship with the same address, so they conflict on a shared bus. Assign addresses one board at a time:<br>
+  1. Connect <b>only one</b> relay board to the RS485 bus.&nbsp; 2. Click <i>Read address</i> to confirm it answers.&nbsp;
+  3. Click <i>Set ID</i> (1 for relays 1-8, 2 for 9-16, 3 for 17-24).&nbsp; 4. Label it, disconnect, repeat for the next board.<br>
+  When all three are connected, <i>Scan</i> should report IDs 1, 2, 3. (Set-address uses broadcast address 0x00: every connected board obeys it!)</div>
+  <div class="row" style="margin-top:12px">
+   <button class="b sec" onclick="mb('read')">Read address</button>
+   <button class="b" onclick="mbSet(1)">Set ID 1</button><button class="b" onclick="mbSet(2)">Set ID 2</button><button class="b" onclick="mbSet(3)">Set ID 3</button>
+   <input id="mbCustom" type="number" min="1" max="247" style="width:80px" placeholder="ID"><button class="b sec" onclick="mbSet(+mbCustom.value)">Set</button>
+   <button class="b sec" onclick="mb('scan')">Scan 1-8</button></div>
+  <pre id="mbOut">Idle</pre></div>
+
+ <div class="card"><h2>System</h2><div class="row">
+  <button class="b sec" onclick="sys('reboot')">Reboot</button>
+  <button class="b bad" onclick="sys('factory-reset')">Factory reset</button></div>
+  <div class="mut" style="margin-top:8px">Factory reset erases WiFi, MQTT, schedules, users (back to admin/admin) and saved relay states.</div></div>
+</section>
+
+<!-- USERS (admin) -->
+<section id="users">
+ <div class="card"><h2>Users</h2>
+  <table><thead><tr><th>User</th><th>Role</th><th>Reset password</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
+  <div class="msg" id="usersMsg"></div></div>
+ <form class="card" id="addUser"><h2>Add / update user <button class="b">Save</button></h2>
+  <div class="row"><input name="user" placeholder="username" required>
+  <input name="pass" type="password" placeholder="password (min 6)">
+  <select name="role"><option value="user">User (control only)</option><option value="admin">Admin (full)</option></select></div>
+  <div class="mut" style="margin-top:6px">Existing username: updates role, and resets the password if one is entered.</div></form>
+</section>
+
+<!-- ACCOUNT -->
+<section id="acct">
+ <form class="card" id="pwForm"><h2>Change my password <button class="b">Change</button></h2>
+  <div class="row"><input name="old" type="password" placeholder="current password" required>
+  <input name="new" type="password" placeholder="new password (min 6)" required></div><div class="msg" id="pwMsg"></div></form>
+ <div class="card"><h2>Session</h2><div class="row"><span class="mut" id="whoami"></span>
+  <button class="b sec" onclick="syncTime(true)">Sync device time from this browser</button>
+  <button class="b bad" onclick="logout()">Log out</button></div><div class="msg" id="timeMsg"></div></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S=null, pending={}, isAdmin=false, sched=[];
+const DAYS=['Su','Mo','Tu','We','Th','Fr','Sa'];
+
+async function api(path,data){
+  const opt=data?{method:'POST',body:new URLSearchParams(data)}:{};
+  const r=await fetch(path,opt);
+  if(r.status===401){location='/login';throw 0;}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function msg(id,t,bad){const e=$(id);e.textContent=t;e.style.color=bad?'#f87171':'#4ade80';}
+
+// ---------- tabs ----------
+document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
+  document.querySelectorAll('nav a,section').forEach(x=>x.classList.remove('act'));
+  a.classList.add('act');$(a.dataset.t).classList.add('act');
+  if(a.dataset.t==='sched')loadSched();
+  if(a.dataset.t==='cfg')loadCfg();
+  if(a.dataset.t==='users')loadUsers();
+});
+
+// ---------- dashboard ----------
+function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m';}
+function render(){
+  $('hLoc').textContent=S.location||'(no location set)';
+  $('hSub').textContent=`${S.name} · ${S.id} · http://${S.id}.local · MAC ${S.mac} · fw ${S.fw}`;
+  const c=[];
+  c.push(`<span class="chip ${S.timeValid?'ok':'bad'}">&#128337; ${esc(S.time)}</span>`);
+  c.push(`<span class="chip ${S.ip?'ok':'bad'}">WiFi ${S.ip?esc(S.ip)+' '+S.rssi+' dBm':'not connected'}</span>`);
+  if(S.ap)c.push(`<span class="chip">AP ${esc(S.mac)} active</span>`);
+  c.push(`<span class="chip ${S.mqtt?'ok':(S.mqttEn?'bad':'')}">MQTT ${S.mqtt?'connected':(S.mqttEn?'disconnected':'disabled')}</span>`);
+  S.modules.forEach((o,i)=>c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`));
+  c.push(`<span class="chip">up ${fmtUp(S.uptime)}</span>`);
+  $('chips').innerHTML=c.join('');
+  $('pwWarn').style.display=S.defaultPw&&isAdmin?'block':'none';
+  $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
+  let h='';
+  for(let m=0;m<3;m++){
+    h+=`<div class="card"><h2>Board ${m+1} (Modbus ID ${m+1}) <span class="chip ${S.modules[m]?'ok':'bad'}">${S.modules[m]?'online':'offline'}</span></h2><div class="grid">`;
+    for(let c=0;c<8;c++){const i=m*8+c,on=S.relays[i];
+      h+=`<button class="relay ${on?'on':''} ${pending[i]?'pend':''}" onclick="toggle(${i})">
+        <div class="n">Relay ${i+1}</div><div class="nm">${esc(S.names[i]||'\u00a0')}</div><div class="s">${on?'ON':'OFF'}</div></button>`;}
+    h+='</div></div>';
+  }
+  $('modules').innerHTML=h;
+}
+async function refresh(){
+  try{const s=await api('/api/state');S=s;isAdmin=s.role==='admin';
+    document.body.classList.toggle('admin',isAdmin);$('schedBtns').style.display=isAdmin?'flex':'none';
+    $('whoami').textContent=`Signed in as ${s.user} (${s.role})`;
+    for(const k in pending)if(Date.now()-pending[k]>4000||S.relays[k]===pendingTarget[k])delete pending[k];
+    render();}catch(e){}
+}
+let pendingTarget={};
+async function toggle(i){pending[i]=Date.now();pendingTarget[i]=S.relays[i]?0:1;render();
+  try{await api('/api/relay',{ch:i+1,state:'toggle'});setTimeout(refresh,300);}catch(e){alert(e.message);}}
+async function allRelays(st){if(st==='on'&&!confirm('Switch ALL 24 relays ON (0.5 s apart)?'))return;
+  try{await api('/api/all',{state:st});setTimeout(refresh,300);}catch(e){alert(e.message);}}
+async function syncTime(show){try{const j=await api('/api/time',{epoch:Math.floor(Date.now()/1000)});
+  if(show)msg('timeMsg','Device time '+j.result+': '+j.time);refresh();}catch(e){if(show)msg('timeMsg',e.message,1);}}
+
+// ---------- schedules ----------
+async function loadSched(){try{sched=await api('/api/schedules');drawSched();}catch(e){msg('schedMsg',e.message,1);}}
+function drawSched(){
+  const dis=isAdmin?'':'disabled';
+  $('schedBody').innerHTML=sched.map((s,k)=>{
+    let rel='';for(let i=1;i<=24;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
+    const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="sched[${k}].d^=${1<<b}">${d}</label>`).join('');
+    const t=String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0');
+    return `<tr><td><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="sched[${k}].en=this.checked?1:0"></td>
+      <td><select ${dis} onchange="sched[${k}].r=+this.value">${rel}</select></td>
+      <td><input type="time" ${dis} value="${t}" onchange="const p=this.value.split(':');sched[${k}].h=+p[0];sched[${k}].m=+p[1]"></td>
+      <td><select ${dis} onchange="sched[${k}].a=+this.value"><option value="1" ${s.a?'selected':''}>ON</option><option value="0" ${s.a?'':'selected'}>OFF</option></select></td>
+      <td class="days">${days}</td><td>${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);drawSched()">&times;</button>`:''}</td></tr>`;
+  }).join('')||'<tr><td colspan="6" class="mut">No schedules</td></tr>';
+}
+function addSched(){sched.push({en:1,r:1,h:7,m:0,a:1,d:127});drawSched();}
+async function saveSched(){try{await api('/api/schedules',{data:JSON.stringify(sched)});msg('schedMsg','Saved');}catch(e){msg('schedMsg',e.message,1);}}
+
+// ---------- config ----------
+async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
+  for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','tz','ntp'])f[k].value=c[k]??'';
+  f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
+  f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
+  $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
+  $('namesGrid').innerHTML=S.names.map((n,i)=>`<input name="n${i+1}" maxlength="24" placeholder="Relay ${i+1}" value="${esc(n)}">`).join('');
+ }catch(e){msg('cfgMsg',e.message,1);}}
+$('cfgForm').onsubmit=async e=>{e.preventDefault();if(!confirm('Save configuration and reboot?'))return;
+  const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
+  try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`);}catch(err){msg('cfgMsg',err.message,1);}};
+$('namesForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/names',Object.fromEntries(new FormData(e.target)));msg('namesMsg','Saved');refresh();}catch(err){msg('namesMsg',err.message,1);}};
+
+let mbTimer=null;
+async function mb(op,id){try{await api('/api/modbus',id?{op,id}:{op});pollMb();}catch(e){$('mbOut').textContent=e.message;}}
+function mbSet(id){if(!(id>=1&&id<=247))return alert('ID 1..247');
+  if(confirm(`Set address ${id} on the connected board?\nMake sure ONLY ONE board is connected to the bus.`))mb('set',id);}
+async function pollMb(){clearTimeout(mbTimer);try{const j=await api('/api/modbus');$('mbOut').textContent=j.msg;if(j.busy)mbTimer=setTimeout(pollMb,700);}catch(e){}}
+async function sys(what){if(!confirm(what==='reboot'?'Reboot now?':'ERASE ALL SETTINGS and reboot?'))return;
+  try{await api('/api/'+what,{});alert('Rebooting...');}catch(e){alert(e.message);}}
+
+// ---------- users ----------
+async function loadUsers(){try{const u=await api('/api/users');
+  $('usersBody').innerHTML=u.map(x=>`<tr><td>${esc(x.user)}${x.default?' <span class="chip bad">default pw</span>':''}</td><td>${x.role}</td>
+   <td><input type="password" placeholder="new password" id="rp_${esc(x.user)}"> <button class="b sec" onclick="resetPw('${esc(x.user)}','${x.role}')">Reset</button></td>
+   <td><button class="b bad" onclick="delUser('${esc(x.user)}')">Delete</button></td></tr>`).join('');}catch(e){msg('usersMsg',e.message,1);}}
+async function resetPw(u,role){const p=$('rp_'+u).value;if(p.length<6)return msg('usersMsg','Password min 6 chars',1);
+  try{await api('/api/users',{user:u,pass:p,role});msg('usersMsg','Password reset for '+u);loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
+async function delUser(u){if(!confirm('Delete user '+u+'?'))return;try{await api('/api/users/delete',{user:u});loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
+$('addUser').onsubmit=async e=>{e.preventDefault();try{await api('/api/users',Object.fromEntries(new FormData(e.target)));e.target.reset();msg('usersMsg','Saved');loadUsers();}catch(err){msg('usersMsg',err.message,1);}};
+
+// ---------- account ----------
+$('pwForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/password',Object.fromEntries(new FormData(e.target)));e.target.reset();msg('pwMsg','Password changed');refresh();}catch(err){msg('pwMsg',err.message,1);}};
+async function logout(){await fetch('/api/logout',{method:'POST'});location='/login';}
+
+refresh().then(()=>syncTime(false));   // browser clock -> device RTC (applied only if drift > 5 s)
+setInterval(refresh,2000);
+</script></body></html>)rawliteral";
