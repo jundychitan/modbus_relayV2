@@ -5,7 +5,7 @@
  *
  *  Subscribed (commands)
  *    cmnd/<id>/relay/<1..24>   ON | OFF | TOGGLE | 1 | 0
- *    cmnd/<id>/relay/all       ON | OFF          (ALL ON is staggered 0.5 s per relay)
+ *    cmnd/<id>/relay/all       ON | OFF          (online modules only, 0.5 s between relays)
  *    cmnd/<id>/time            Unix epoch seconds (UTC), or {"epoch":1766160000}
  *    cmnd/<id>/state           (any payload)  -> republish every relay state
  *

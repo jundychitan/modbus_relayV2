@@ -32,7 +32,7 @@ enum class MbToolOp : uint8_t { ReadAddress, SetAddress, Scan };
 void  relaysBegin();                                    // init UART + start modbus task
 bool  relayRequest(uint8_t ch, bool on, RelaySource src);   // async; false if queue full
 bool  relayToggle(uint8_t ch, RelaySource src);
-bool  relayAll(bool on, RelaySource src);
+bool  relayAll(bool on, RelaySource src);              // online modules only, staggered ON and OFF
 void  relaysStartRestore(uint32_t mask);                // staggered power-up restore
 
 bool     relayGet(uint8_t ch);

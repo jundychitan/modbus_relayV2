@@ -84,8 +84,9 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 <!-- DASHBOARD -->
 <section id="dash" class="act">
  <div class="card"><h2>All relays <span class="row">
-  <button class="b ok" onclick="allRelays('on')">All ON (staggered)</button>
+  <button class="b ok" onclick="allRelays('on')">All ON</button>
   <button class="b sec" onclick="allRelays('off')">All OFF</button></span></h2>
+  <div class="mut">All ON / All OFF switch one relay every 0.5 s, and only on boards that are online. Offline boards are skipped.</div>
   <div class="mut" id="restoreMsg"></div></div>
  <div id="modules"></div>
 </section>
@@ -243,7 +244,14 @@ async function refresh(){
 let pendingTarget={};
 async function toggle(i){pending[i]=Date.now();pendingTarget[i]=S.relays[i]?0:1;render();
   try{await api('/api/relay',{ch:i+1,state:'toggle'});setTimeout(refresh,300);}catch(e){alert(e.message);}}
-async function allRelays(st){if(st==='on'&&!confirm('Switch ALL 24 relays ON (0.5 s apart)?'))return;
+async function allRelays(st){
+  const on=st==='on',boards=S.modules.map((o,m)=>o?m:-1).filter(m=>m>=0);
+  if(!boards.length)return alert('No relay board is online - nothing to switch.');
+  let n=0;boards.forEach(m=>{for(let c=0;c<8;c++)if(!!S.relays[m*8+c]!==on)n++;});
+  if(!n)return alert(`All relays on the online board(s) are already ${on?'ON':'OFF'}.`);
+  const off=S.modules.map((o,m)=>o?'':`ID ${m+1}`).filter(x=>x);
+  if(!confirm(`Switch ${n} relay(s) ${on?'ON':'OFF'} on board ID ${boards.map(m=>m+1).join(', ')}, one every 0.5 s (about ${Math.ceil((n-1)*0.5)} s)?`
+     +(off.length?`\n\nOffline board(s) ${off.join(', ')} will be skipped.`:'')))return;
   try{await api('/api/all',{state:st});setTimeout(refresh,300);}catch(e){alert(e.message);}}
 async function syncTime(show){try{const j=await api('/api/time',{epoch:Math.floor(Date.now()/1000)});
   if(show)msg('timeMsg','Device time '+j.result+': '+j.time);refresh();}catch(e){if(show)msg('timeMsg',e.message,1);}}
