@@ -1,5 +1,5 @@
 /*
- * network.h — WiFi AP+STA management and mDNS.
+ * wifi_net.h — WiFi AP+STA management and mDNS.
  *
  *  - Boots in WIFI_AP_STA. AP SSID = device MAC (e.g. "A1B2C3D4E5F6"), password from config
  *    (default "12345678"), AP IP 192.168.4.1.

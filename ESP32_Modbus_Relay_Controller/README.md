@@ -31,7 +31,11 @@ GPIO21      ──────► DE + RE (tied)               A ─── A ─
 | Async TCP | ESP32Async | 3.6.1 |
 | ArduinoJson | Benoit Blanchon | 7.4.2 |
 
-Board package: **esp32 by Espressif, 3.1.x** (built and tested against 3.1.1).
+Board package: **esp32 by Espressif, 3.x** (builds with 3.1.1 and 3.3.12).
+
+The sketch also builds with the legacy **me-no-dev ESPAsyncWebServer 1.2.4 / AsyncTCP 1.1.1**. The ESP32Async
+versions are still recommended, since they are the maintained fork. Install only **one** ESPAsyncWebServer:
+if an old copy sits in `Documents\Arduino\libraries`, delete it before installing the ESP32Async one.
 Board: *ESP32S3 Dev Module* (or your exact board). Set **USB CDC On Boot: Enabled**.
 The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition scheme (1.3 MB app).
 
@@ -132,7 +136,7 @@ Changes that happen outside this controller are therefore published too, with so
 | `relays.*` | Modbus task (sole owner of RS485), command and event queues, restore, address tool |
 | `scheduler.*` | daily/weekly events |
 | `timekeeping.*` | RTC, timezone, >5 s drift rule |
-| `network.*` | AP_STA, AP window, mDNS (`http://<id>.local`) |
+| `wifi_net.*` | AP_STA, AP window, mDNS (`http://<id>.local`) |
 | `mqtt.*` | topics, heartbeat, LWT |
 | `auth.*` | users and sessions |
 | `web.*`, `web_pages.h` | HTTP API and embedded single-page UI (no CDN, so it works on the AP network) |

@@ -29,7 +29,7 @@
  *    relays.*          Modbus driver task, command/event queues, staggered restore, ID tool
  *    scheduler.*       time-based events
  *    timekeeping.*     RTC, TZ, >5 s drift sync
- *    network.*         WIFI_AP_STA, 5-minute AP window, mDNS
+ *    wifi_net.*        WIFI_AP_STA, 5-minute AP window, mDNS
  *    mqtt.*            namespaced topics, feedback, heartbeat, LWT
  *    auth.*            users, salted hashes, sessions
  *    web.*, web_pages.h  HTTP UI + JSON API
@@ -40,7 +40,7 @@
 #include "relays.h"
 #include "scheduler.h"
 #include "timekeeping.h"
-#include "network.h"
+#include "wifi_net.h"
 #include "mqtt.h"
 #include "auth.h"
 #include "web.h"
