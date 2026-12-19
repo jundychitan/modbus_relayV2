@@ -1,5 +1,5 @@
 /*
- * config.h — Compile-time configuration for the ESP32-S3 24-channel Modbus relay controller.
+ * config.h — Compile-time configuration for the ESP32-S3 32-channel Modbus relay controller.
  *
  * Everything that is likely to differ between boards / installations at BUILD time lives here.
  * Everything that differs between DEPLOYED UNITS (WiFi, MQTT, Device ID, Location, ...) is
@@ -30,9 +30,13 @@
 // ---------------------------------------------------------------------------------------------
 // Relay topology
 // ---------------------------------------------------------------------------------------------
-#define NUM_MODULES          3
+#define NUM_MODULES          4      // relay boards at Modbus IDs 1..NUM_MODULES
 #define RELAYS_PER_MODULE    8
-#define NUM_RELAYS           (NUM_MODULES * RELAYS_PER_MODULE)   // 24
+#define NUM_RELAYS           (NUM_MODULES * RELAYS_PER_MODULE)   // 32
+// Relay states are kept as 32-bit masks (bit n = relay n+1), so 32 relays is the maximum.
+static_assert(NUM_RELAYS >= 1 && NUM_RELAYS <= 32, "relay masks are 32-bit: at most 4 boards x 8 relays");
+// Mask with one bit per relay. Written as a right shift because 1UL << 32 is undefined behaviour.
+#define ALL_RELAYS_MASK      (0xFFFFFFFFUL >> (32 - NUM_RELAYS))
 #define MODBUS_BROADCAST_ID  0x00   // These boards answer on address 0 regardless of their ID
                                     // (used for "read address" and "set address")
 

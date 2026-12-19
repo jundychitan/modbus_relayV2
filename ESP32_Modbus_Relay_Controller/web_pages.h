@@ -44,7 +44,8 @@ main{padding:20px;max-width:1100px;margin:auto}
 section{display:none}section.act{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
 .card h2{font-size:16px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
+@media(max-width:820px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .relay{border:1px solid var(--line);background:var(--bg);color:var(--txt);border-radius:10px;padding:12px 10px;text-align:left;cursor:pointer;transition:.15s}
 .relay .n{font-size:12px;color:var(--mut)}.relay .s{font-size:18px;font-weight:700;margin-top:4px}
 .relay.on{background:#14532d;border-color:var(--on)}.relay.pend{opacity:.55}
@@ -150,11 +151,11 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
  <div class="card"><h2>Modbus address assignment</h2>
   <div class="mut">All boards ship with the same address, so they conflict on a shared bus. Assign addresses one board at a time:<br>
   1. Connect <b>only one</b> relay board to the RS485 bus.&nbsp; 2. Click <i>Read address</i> to confirm it answers.&nbsp;
-  3. Click <i>Set ID</i> (1 for relays 1-8, 2 for 9-16, 3 for 17-24).&nbsp; 4. Label it, disconnect, repeat for the next board.<br>
-  When all three are connected, <i>Scan</i> should report IDs 1, 2, 3. (Set-address uses broadcast address 0x00: every connected board obeys it!)</div>
+  3. Click <i>Set ID</i> (<span id="mbMap">1 for relays 1-8, 2 for 9-16, ...</span>).&nbsp; 4. Label it, disconnect, repeat for the next board.<br>
+  When all boards are connected, <i>Scan</i> should report IDs <span id="mbExpect">1, 2, ...</span>. (Set-address uses broadcast address 0x00: every connected board obeys it!)</div>
   <div class="row" style="margin-top:12px">
    <button class="b sec" onclick="mb('read')">Read address</button>
-   <button class="b" onclick="mbSet(1)">Set ID 1</button><button class="b" onclick="mbSet(2)">Set ID 2</button><button class="b" onclick="mbSet(3)">Set ID 3</button>
+   <span id="mbIds" class="row"></span>
    <input id="mbCustom" type="number" min="1" max="247" style="width:80px" placeholder="ID"><button class="b sec" onclick="mbSet(+mbCustom.value)">Set</button>
    <button class="b sec" onclick="mb('scan')">Scan 1-8</button></div>
   <pre id="mbOut">Idle</pre></div>
@@ -228,7 +229,7 @@ function render(){
   $('pwWarn').style.display=S.defaultPw&&isAdmin?'block':'none';
   $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
   let h='';
-  for(let m=0;m<3;m++){
+  for(let m=0;m<S.modules.length;m++){
     h+=`<div class="card"><h2>Board ${m+1} (Modbus ID ${m+1}) <span class="chip ${S.modules[m]?'ok':'bad'}">${S.modules[m]?'online':'offline'}</span></h2><div class="grid">`;
     for(let c=0;c<8;c++){const i=m*8+c,on=S.relays[i];
       h+=`<button class="relay ${on?'on':''} ${pending[i]?'pend':''}" onclick="toggle(${i})">
@@ -292,7 +293,7 @@ function updateSchedInfo(){
 function drawSched(){
   const dis=isAdmin?'':'disabled';
   $('schedBody').innerHTML=sched.map((s,k)=>{
-    let rel='';for(let i=1;i<=24;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
+    let rel='';for(let i=1;i<=S.relays.length;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
     const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="setS(${k},'d',sched[${k}].d^${1<<b})">${d}</label>`).join('');
     const t=String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0');
     return `<tr><td><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="setS(${k},'en',this.checked?1:0)"></td>
@@ -315,6 +316,10 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
   f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
   $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
+  const nb=S.modules.length;
+  $('mbIds').innerHTML=S.modules.map((_,m)=>`<button class="b" onclick="mbSet(${m+1})">Set ID ${m+1}</button>`).join('');
+  $('mbMap').textContent=S.modules.map((_,m)=>`${m+1} for relays ${m*8+1}-${m*8+8}`).join(', ');
+  $('mbExpect').textContent=S.modules.map((_,m)=>m+1).join(', ');
   $('namesGrid').innerHTML=S.names.map((n,i)=>`<input name="n${i+1}" maxlength="24" placeholder="Relay ${i+1}" value="${esc(n)}">`).join('');
  }catch(e){msg('cfgMsg',e.message,1);}}
 $('cfgForm').onsubmit=async e=>{e.preventDefault();if(!confirm('Save configuration and reboot?'))return;

@@ -1,5 +1,5 @@
 /*
- * relays.h — Relay state model + Modbus RTU driver for 3x 8-channel relay boards.
+ * relays.h — Relay state model + Modbus RTU driver for NUM_MODULES (4) x 8-channel relay boards.
  *
  * Concurrency model
  * -----------------
@@ -10,7 +10,7 @@
  *   RelayEvent into an event queue. loop() drains that queue via relaysPollEvent() and
  *   publishes the MQTT feedback (PubSubClient is not thread-safe, so it stays in loop()).
  *
- * Channel numbering: 0..23 internally, 1..24 in MQTT topics and the UI.
+ * Channel numbering: 0..31 internally, 1..32 in MQTT topics and the UI.
  *   relay n (0-based) -> module (n / 8), slave ID (module + 1), coil (n % 8)
  */
 #pragma once
@@ -21,7 +21,7 @@ enum class RelaySource : uint8_t { Web, Mqtt, Schedule, Restore, Modbus, Button 
 const char* relaySourceName(RelaySource s);
 
 struct RelayEvent {
-  uint8_t     ch;      // 0..23
+  uint8_t     ch;      // 0..NUM_RELAYS-1
   bool        on;
   RelaySource source;
 };

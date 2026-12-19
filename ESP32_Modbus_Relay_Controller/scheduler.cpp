@@ -135,7 +135,7 @@ bool schedulesFromJson(const String& json, String& err) {
   for (JsonObject o : arr) {
     int r = o["r"] | 0, h = o["h"] | -1, m = o["m"] | -1, d = o["d"] | 0;
     if (r < 1 || r > NUM_RELAYS || h < 0 || h > 23 || m < 0 || m > 59 || (d & 0x7F) == 0) {
-      err = "entry " + String(n + 1) + " invalid (relay 1-24, time, at least one day)";
+      err = "entry " + String(n + 1) + " invalid (relay 1-" + String(NUM_RELAYS) + ", time, at least one day)";
       return false;
     }
     tmp[n++] = { (uint8_t)((o["en"] | 1) ? 1 : 0), (uint8_t)(r - 1), (uint8_t)h, (uint8_t)m,

@@ -1,16 +1,16 @@
 /*
  * ============================================================================================
- *  ESP32-S3 24-Channel Modbus RTU Relay Controller
+ *  ESP32-S3 32-Channel Modbus RTU Relay Controller
  * ============================================================================================
  *  Target : ESP32-S3 (Mini / "D" variants, e.g. Waveshare ESP32-S3-Zero, LOLIN S3 Mini,
  *           ESP32-S3-DevKitC). Arduino-ESP32 core 3.x.
  *  Bus    : RS485 (MAX485 or auto-direction transceiver) on HardwareSerial(1), 9600 8N1
- *  Relays : 3 x 8-channel Modbus RTU relay boards, Modbus IDs 0x01, 0x02, 0x03
+ *  Relays : 4 x 8-channel Modbus RTU relay boards, Modbus IDs 0x01, 0x02, 0x03, 0x04
  *
  *  Control paths (all equal, all produce MQTT state feedback after the board acknowledges):
  *    1. Local web UI (session login, Admin/User roles)
  *    2. Time schedules (daily/weekly, stored in NVS)
- *    3. MQTT commands  cmnd/<deviceId>/relay/<1..24>
+ *    3. MQTT commands  cmnd/<deviceId>/relay/<1..32>
  *
  *  Libraries (Library Manager names):
  *    - ModbusMaster        by Doc Walker          (>= 2.0.1)
@@ -100,7 +100,7 @@ void setup() {
   // 1) Relays first: the staggered restore runs in the Modbus task while WiFi comes up.
   relaysBegin();
   uint32_t saved = g_cfg.restoreOnBoot ? loadRelayStateMask() : 0;
-  Serial.printf("[SYS] restoring relay mask 0x%06lX with %d ms stagger\n", (unsigned long)saved, STAGGER_DELAY_MS);
+  Serial.printf("[SYS] restoring relay mask 0x%08lX with %d ms stagger\n", (unsigned long)saved, STAGGER_DELAY_MS);
   relaysStartRestore(saved);
 
   // 2) Everything else
