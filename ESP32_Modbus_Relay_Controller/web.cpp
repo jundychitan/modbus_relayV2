@@ -99,6 +99,8 @@ static void handleState(AsyncWebServerRequest* r) {
   d["fw"]        = FW_VERSION;
   d["time"]      = timeLocalString();
   d["timeValid"] = timeIsValid();
+  d["epoch"]     = timeIsValid() ? (uint32_t)time(nullptr) : 0;   // UTC, lets the UI check clock/TZ
+  d["tz"]        = g_cfg.tz;
   d["uptime"]    = (uint32_t)(millis() / 1000);
   d["rssi"]      = networkRssi();
   d["ip"]        = networkStaIp();

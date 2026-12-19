@@ -1,13 +1,15 @@
 #include "scheduler.h"
 #include "relays.h"
 #include "timekeeping.h"
+#include "settings.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
 
 static ScheduleEntry     s_entries[MAX_SCHEDULES];
 static uint8_t           s_count = 0;
 static SemaphoreHandle_t s_lock  = nullptr;   // web handlers (async_tcp task) vs loop()
-static int32_t           s_lastMinuteKey = -1;
+static int64_t           s_lastMinute = -1;      // last evaluated minute, as Unix time / 60
+#define SCHED_CATCHUP_MAX_MIN 5
 
 static void save() {
   Preferences p;
@@ -30,25 +32,55 @@ void schedulerBegin() {
   Serial.printf("[SCHED] %u schedule entries loaded\n", s_count);
 }
 
-void schedulerLoop() {
-  if (!timeIsValid()) return;
-  time_t now = time(nullptr);
+// Fire every enabled entry that matches the local time of minute `m` (Unix time / 60).
+static void fireMinute(int64_t m) {
+  time_t ts = (time_t)(m * 60);
   struct tm t;
-  localtime_r(&now, &t);
-  int32_t key = t.tm_yday * 1440 + t.tm_hour * 60 + t.tm_min;
-  if (key == s_lastMinuteKey) return;
-  bool firstRun = s_lastMinuteKey < 0;
-  s_lastMinuteKey = key;
-  if (firstRun) return;   // don't fire for the minute we booted/synced into (avoids double fire after reboot)
-
-  if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) return;
+  localtime_r(&ts, &t);
   for (uint8_t i = 0; i < s_count; i++) {
     const ScheduleEntry& e = s_entries[i];
     if (!e.enabled || e.hour != t.tm_hour || e.minute != t.tm_min) continue;
     if (!(e.days & (1 << t.tm_wday))) continue;
-    Serial.printf("[SCHED] #%u relay %u -> %s\n", i, e.relay + 1, e.action ? "ON" : "OFF");
-    relayRequest(e.relay, e.action, RelaySource::Schedule);
+    Serial.printf("[SCHED] #%u relay %u -> %s (%02d:%02d)\n", i + 1, e.relay + 1, e.action ? "ON" : "OFF",
+                  t.tm_hour, t.tm_min);
+    if (!relayRequest(e.relay, e.action, RelaySource::Schedule))
+      Serial.println("[SCHED] command queue full - event dropped");
   }
+}
+
+void schedulerLoop() {
+  if (!timeIsValid()) return;
+  int64_t cur = (int64_t)time(nullptr) / 60;    // TZ offsets are whole minutes, so local minute
+                                                // boundaries coincide with these
+  if (cur == s_lastMinute) return;
+  if (s_lastMinute < 0) {
+    // First valid minute after boot / after the clock was first set: start from here, and don't
+    // fire for the minute we are already part-way through (avoids a double fire after a reboot).
+    s_lastMinute = cur;
+    Serial.printf("[SCHED] clock valid (%s, TZ %s): %u entries active\n",
+                  timeLocalString().c_str(), g_cfg.tz.c_str(), s_count);
+    return;
+  }
+  if (cur < s_lastMinute) {
+    // Clock set back (it was running fast): just resync. Nothing fires for the step itself;
+    // entries fire again when their (now correct) time comes round, re-asserting the same state.
+    Serial.printf("[SCHED] clock moved back %lld min\n", (long long)(s_lastMinute - cur));
+    s_lastMinute = cur;
+    return;
+  }
+  // Lock busy (a save in progress)? Leave s_lastMinute unchanged and retry on the next loop,
+  // so the minute is not lost.
+  if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(50)) != pdTRUE) return;
+  int64_t from = s_lastMinute + 1;
+  if (cur - s_lastMinute > SCHED_CATCHUP_MAX_MIN) {
+    Serial.printf("[SCHED] clock jumped forward %lld min - not replaying skipped minutes\n",
+                  (long long)(cur - s_lastMinute));
+    from = cur;
+  } else if (cur - s_lastMinute > 1) {
+    Serial.printf("[SCHED] catching up %lld skipped minute(s)\n", (long long)(cur - s_lastMinute - 1));
+  }
+  for (int64_t m = from; m <= cur; m++) fireMinute(m);
+  s_lastMinute = cur;
   xSemaphoreGive(s_lock);
 }
 
@@ -94,6 +126,13 @@ bool schedulesFromJson(const String& json, String& err) {
   s_count = n;
   save();
   xSemaphoreGive(s_lock);
-  Serial.printf("[SCHED] saved %u entries\n", n);
+  Serial.printf("[SCHED] saved %u entries (device time %s, TZ %s):\n", n, timeLocalString().c_str(), g_cfg.tz.c_str());
+  static const char* DN[7] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
+  for (uint8_t i = 0; i < n; i++) {
+    String days;
+    for (int d = 0; d < 7; d++) if (tmp[i].days & (1 << d)) { days += DN[d]; days += ' '; }
+    Serial.printf("[SCHED]   #%u %s relay %u %s at %02u:%02u  %s\n", i + 1, tmp[i].enabled ? "on " : "off",
+                  tmp[i].relay + 1, tmp[i].action ? "ON " : "OFF", tmp[i].hour, tmp[i].minute, days.c_str());
+  }
   return true;
 }
