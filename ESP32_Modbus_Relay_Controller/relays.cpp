@@ -225,7 +225,7 @@ static void doAll(bool on, RelaySource src) {
     return;
   }
   Serial.printf("[MB] All %s on online modules (mask 0x%02X), %d ms stagger\n", on ? "ON" : "OFF", online, STAGGER_DELAY_MS);
-  syncToMask(on ? (1UL << NUM_RELAYS) - 1 : 0, src, online, true, false);
+  syncToMask(on ? ALL_RELAYS_MASK : 0, src, online, true, false);
 }
 
 static void doTool(MbToolOp op, uint8_t newId) {
@@ -271,8 +271,10 @@ static void doTool(MbToolOp op, uint8_t newId) {
           if (id <= NUM_MODULES) markModule(id - 1, true);
         }
       }
-      setToolMsg(false, "Scan complete. Boards answering on IDs: %s (expected 1, 2, 3)",
-                 found.length() ? found.c_str() : "none");
+      String expected;
+      for (uint8_t i = 1; i <= NUM_MODULES; i++) { if (i > 1) expected += ", "; expected += String(i); }
+      setToolMsg(false, "Scan complete. Boards answering on IDs: %s (expected %s)",
+                 found.length() ? found.c_str() : "none", expected.c_str());
       break;
     }
   }
@@ -370,7 +372,7 @@ bool relayToggle(uint8_t ch, RelaySource src) {
 }
 bool relayAll(bool on, RelaySource src) { return enqueue({CMD_ALL, 0, (uint8_t)on, 0, 0, src}); }
 bool relayBatch(uint32_t care, uint32_t onMask, RelaySource src) {
-  care &= (1UL << NUM_RELAYS) - 1;
+  care &= ALL_RELAYS_MASK;
   if (!care) return true;
   return enqueue({CMD_BATCH, 0, 0, 0, care, src, onMask & care});
 }

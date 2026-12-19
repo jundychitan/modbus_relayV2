@@ -16,7 +16,7 @@
 
 struct ScheduleEntry {
   uint8_t enabled;   // 0/1
-  uint8_t relay;     // 0..23
+  uint8_t relay;     // 0..NUM_RELAYS-1
   uint8_t hour;      // 0..23
   uint8_t minute;    // 0..59
   uint8_t action;    // 1 = ON, 0 = OFF

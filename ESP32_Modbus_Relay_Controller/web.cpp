@@ -10,7 +10,7 @@
  *  Any logged-in user (User or Admin)
  *    GET  /                     app
  *    GET  /api/state            live status (relays, modules, time, identity, location)
- *    POST /api/relay            ch=1..24, state=on|off|toggle
+ *    POST /api/relay            ch=1..NUM_RELAYS (32), state=on|off|toggle
  *    POST /api/all              state=on|off
  *    POST /api/time             epoch=<unix seconds UTC>   (applied if drift > 5 s)
  *    GET  /api/schedules
@@ -126,7 +126,7 @@ static void handleRelay(AsyncWebServerRequest* r) {
   int ch = param(r, "ch").toInt();
   String st = param(r, "state");
   st.toLowerCase();
-  if (ch < 1 || ch > NUM_RELAYS) return sendErr(r, 400, "ch must be 1..24");
+  if (ch < 1 || ch > NUM_RELAYS) return sendErr(r, 400, "ch must be 1.." + String(NUM_RELAYS));
   bool ok;
   if      (st == "toggle") ok = relayToggle(ch - 1, RelaySource::Web);
   else if (st == "on" || st == "1")  ok = relayRequest(ch - 1, true,  RelaySource::Web);

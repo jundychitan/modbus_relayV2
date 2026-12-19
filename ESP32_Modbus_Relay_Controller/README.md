@@ -1,7 +1,7 @@
-# ESP32-S3 24-Channel Modbus RTU Relay Controller
+# ESP32-S3 32-Channel Modbus RTU Relay Controller
 
-Firmware for an ESP32-S3 (Mini / D variants) that drives **three 8-channel Modbus RTU relay boards**
-(24 relays) through an RS485 transceiver. You can control it from a local web UI, from schedules and
+Firmware for an ESP32-S3 (Mini / D variants) that drives **four 8-channel Modbus RTU relay boards**
+(32 relays, Modbus IDs 1-4) through an RS485 transceiver. You can control it from a local web UI, from schedules and
 over MQTT. Every unit names itself after its own MAC address, so many identical controllers can share
 one network and one broker.
 
@@ -11,8 +11,8 @@ one network and one broker.
 ESP32-S3            MAX485 module                Relay boards (daisy-chained)
 GPIO17 (TX) ──────► DI
 GPIO18 (RX) ◄────── RO
-GPIO21      ──────► DE + RE (tied)               A ─── A ─── A
-3V3 / GND   ──────► VCC / GND                    B ─── B ─── B
+GPIO21      ──────► DE + RE (tied)               A ─── A ─── A ─── A
+3V3 / GND   ──────► VCC / GND                    B ─── B ─── B ─── B
                     A / B  ──────────────────────┘   (120 Ω termination at the far end)
 ```
 
@@ -20,6 +20,7 @@ GPIO21      ──────► DE + RE (tied)               A ─── A ─
 * With an **auto-direction** RS485 board (one that has no DE/RE pin), set `RS485_DE_RE_PIN` to `-1`.
 * Many MAX485 modules are 5 V parts. Use a 3.3 V-tolerant transceiver (MAX3485 or SP3485), or level-shift the RO line.
 * Join the RS485 GND / reference of all boards together.
+* Board count is `NUM_MODULES` in `config.h` (default 4). Relay *n* is on board ID `(n-1)/8 + 1`: board 1 = relays 1-8, 2 = 9-16, 3 = 17-24, 4 = 25-32. Relay states are 32-bit masks, so 4 boards (32 relays) is the maximum; fewer boards also work.
 
 ## 2. Libraries (Arduino Library Manager)
 
@@ -56,14 +57,14 @@ This way the unit can never become unreachable.
 
 ## 4. Modbus address assignment (fixing the "conflict at startup" problem)
 
-All boards ship with the same address, so three of them on one bus collide. The address command goes to the
+All boards ship with the same address, so several of them on one bus collide. The address command goes to the
 broadcast address `0x00`, which **every** connected board obeys. Assign addresses one board at a time:
 
 1. Connect **only one** board to the bus.
 2. Go to Config → *Modbus address assignment* → **Read address**.
-3. Click **Set ID 1** (relays 1-8), **Set ID 2** (relays 9-16) or **Set ID 3** (relays 17-24). The firmware reads the address back to verify it.
+3. Click **Set ID 1** (relays 1-8), **Set ID 2** (relays 9-16), **Set ID 3** (relays 17-24) or **Set ID 4** (relays 25-32). The firmware reads the address back to verify it.
 4. Label the board, disconnect it, and repeat for the next one.
-5. Connect all three boards and click **Scan**. It should report IDs `1, 2, 3`.
+5. Connect all four boards and click **Scan**. It should report IDs `1, 2, 3, 4`.
 
 Frames sent (these match the vendor sheet):
 `00 10 00 00 00 01 02 00 01 6A 00` sets ID 1, `00 03 00 00 00 01 85 DB` reads the address.
@@ -74,10 +75,10 @@ Frames sent (these match the vendor sheet):
 
 | Direction | Topic | Payload |
 |---|---|---|
-| → device | `cmnd/<id>/relay/<1..24>` | `ON`, `OFF`, `TOGGLE`, `1`, `0` |
+| → device | `cmnd/<id>/relay/<1..32>` | `ON`, `OFF`, `TOGGLE`, `1`, `0` |
 | → device | `cmnd/<id>/relay/all` | `ON` / `OFF`: online boards only, one relay every 0.5 s |
 | → device | `cmnd/<id>/time` | Unix epoch seconds (UTC), or `{"epoch":1766160000}` |
-| → device | `cmnd/<id>/state` | anything: republishes all 24 states |
+| → device | `cmnd/<id>/state` | anything: republishes all 32 states |
 | device → | `stat/<id>/relay/<n>` | `ON` / `OFF`, **retained**, published on every confirmed change |
 | device → | `stat/<id>/event` | `{"relay":5,"state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
 | device → | `stat/<id>/time` | `{"result":"updated\|unchanged\|rejected","local":"..."}` |

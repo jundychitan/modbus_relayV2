@@ -103,7 +103,9 @@ uint32_t loadRelayStateMask() {
 void saveRelayStateMask(uint32_t mask) {
   Preferences p;
   p.begin("relay", false);
-  if (p.getULong("mask", 0xFFFFFFFF) != mask) p.putULong("mask", mask);  // avoid needless writes
+  // Avoid needless flash writes. Check isKey() rather than using a sentinel default: with 32 relays
+  // every 32-bit value (0xFFFFFFFF = all ON) is a real state.
+  if (!p.isKey("mask") || p.getULong("mask", 0) != mask) p.putULong("mask", mask);
   p.end();
 }
 
