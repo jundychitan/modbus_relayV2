@@ -64,6 +64,7 @@ th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;
 .temp{font-family:monospace;font-size:20px;letter-spacing:1px;background:var(--bg);border:1px solid var(--line);
 border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6px 0}
 .mlabel{display:none}
+#usersTbl td.u-act{text-align:right;white-space:nowrap}
 /* Schedules on phones: each row becomes a card - controls, then days, then next run */
 @media(max-width:700px){
  #schedTbl thead{display:none}
@@ -80,6 +81,15 @@ border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6
  #schedTbl td.c-next::before{content:'Next run: '}
  #schedTbl .mlabel{display:inline;margin-left:4px;font-size:13px}
  #schedTbl td[colspan]{flex-basis:100%}
+ /* Users: name + role on top, buttons on their own line */
+ #usersTbl thead{display:none}
+ #usersTbl,#usersTbl tbody{display:block}
+ #usersTbl tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+ #usersTbl td{border:0;padding:0}
+ #usersTbl td.u-name{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+ #usersTbl .mlabel{display:inline;color:var(--mut)}
+ #usersTbl td.u-act{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+ #usersTbl td.u-act:empty{display:none}
 }
 .mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}
 pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;font-size:13px}
@@ -191,7 +201,7 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 <!-- USERS (admin) -->
 <section id="users">
  <div class="card"><h2>Users</h2>
-  <table><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
+  <table id="usersTbl"><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
   <div class="msg" id="usersMsg"></div><div id="tempBox"></div>
   <div class="mut" style="margin-top:6px"><b>Reset</b> gives the user a random temporary password, shown once here.
    They are asked to change it on their Account tab after logging in. To change your own password, use Account.</div></div>
@@ -427,8 +437,8 @@ async function sys(what){if(!confirm(what==='reboot'?'Reboot now?':'ERASE ALL SE
 // ---------- users ----------
 async function loadUsers(){try{const u=await api('/api/users');
   const me=S&&S.user;
-  $('usersBody').innerHTML=u.map(x=>`<tr><td>${esc(x.user)}${x.user===me?' <span class="mut">(you)</span>':''}${x.default?' <span class="chip bad">must change pw</span>':''}</td><td>${x.role}</td>
-   <td style="text-align:right;white-space:nowrap">${x.user===me?'':`<button class="b sec" onclick="resetPw('${esc(x.user)}')">Reset password</button>
+  $('usersBody').innerHTML=u.map(x=>`<tr><td class="u-name">${esc(x.user)}${x.user===me?' <span class="mut">(you)</span>':''}${x.default?' <span class="chip bad">must change pw</span>':''}</td><td class="u-role"><span class="mlabel">Role: </span>${x.role}</td>
+   <td class="u-act">${x.user===me?'':`<button class="b sec" onclick="resetPw('${esc(x.user)}')">Reset password</button>
    <button class="b bad" onclick="delUser('${esc(x.user)}')">Delete</button>`}</td></tr>`).join('');}catch(e){msg('usersMsg',e.message,1);}}
 async function resetPw(u){
   if(!confirm(`Reset the password of ${u}?\n\nThey will be logged out and get a temporary password, which you then give to them.`))return;
