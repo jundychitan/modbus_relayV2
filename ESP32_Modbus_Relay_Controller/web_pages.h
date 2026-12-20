@@ -52,7 +52,7 @@ section{display:none}section.act{display:block}
 .relay .nm{font-size:13px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button.b{padding:8px 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;cursor:pointer;font-size:14px}
 button.b.sec{background:#475569}button.b.bad{background:var(--bad)}button.b.ok{background:var(--on)}
-button.b:disabled{opacity:.5}
+button.b:disabled{opacity:.5}#namesGrid input:disabled{opacity:.4;font-style:italic;cursor:not-allowed}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .banner{background:var(--warn);padding:10px 14px;border-radius:8px;margin-bottom:16px}
 label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
@@ -147,10 +147,6 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
    <div><label class="f">Restore relay states at power-up (0.5 s stagger)</label>
     <select name="restore"><option value="1">Yes</option><option value="0">No (all OFF)</option></select></div>
   </div>
-  <h2 style="margin-top:18px">Relay boards</h2>
-  <div class="mut">Tick the boards that are connected. Untick one that is not connected: it is never polled (no Modbus timeouts), is hidden from the
-   Dashboard, and its relays ignore commands and schedules. Its saved relay states are kept for when you tick it again.</div>
-  <div class="row" id="modEnBox" style="margin-top:8px"></div>
   <h2 style="margin-top:18px">WiFi</h2>
   <div class="two">
    <div><label class="f">Station SSID — type it, or pick from a scan</label>
@@ -184,6 +180,12 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <div class="msg" id="cfgMsg"></div>
  </form>
 
+ <form class="card" id="boardsForm"><h2>Relay boards <button class="b">Save boards</button></h2>
+  <div class="mut">Tick the boards that are connected. A board that is not ticked is never polled (no Modbus timeouts), is hidden
+   from the Dashboard, and its relays ignore commands and schedules. Its saved relay states and names are kept for when you tick it again.
+   Applies at once, no reboot.</div>
+  <div class="row" id="modEnBox" style="margin-top:8px"></div><div class="msg" id="boardsMsg"></div></form>
+
  <form class="card" id="namesForm"><h2 id="namesHead">Relay names <span class="row">
   <button type="button" class="b sec" onclick="namesCsvDownload()" title="Save the names below as a CSV file">&#8595; CSV</button>
   <button type="button" class="b sec" onclick="$('namesFile').click()" title="Load names from a CSV file">&#8593; CSV</button>
@@ -192,7 +194,8 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div>
   <div class="mut" style="margin-top:6px"><b>CSV:</b> &#8595; saves all names as <code>relay,name</code> (opens in Excel).
    &#8593; fills in the names from a file - only the relays listed in it change - then click <b>Save names</b>.
-   Example: <code>1,Hall lights</code>. Max 24 characters per name; a blank name clears it.</div></form>
+   Example: <code>1,Hall lights</code>. Max 24 characters per name; a blank name clears it.
+   Relays on boards that are not installed can't be renamed.</div></form>
 
  <div class="card"><h2>Modbus address assignment</h2>
   <div class="mut">All boards ship with the same address, so they conflict on a shared bus. Assign addresses one board at a time:<br>
@@ -438,6 +441,23 @@ function csvUpload(inp){
   rd.onerror=()=>msg('schedMsg','Could not read the file.',1);
   rd.readAsText(file);
 }
+// ---------- relay boards + names ----------
+const NOT_INST='Not Installed';           // shown for relays on boards that are not installed
+// Rebuild the names grid. keep=true keeps unsaved edits in boxes that stay editable.
+function drawNames(keep){
+  const f=$('namesForm'),old={};
+  if(keep)for(let i=1;i<=S.names.length;i++){const e=f['n'+i];if(e&&!e.disabled)old[i]=e.value;}
+  $('namesGrid').innerHTML=S.names.map((n,i)=>relEn(i)
+    ?`<input name="n${i+1}" maxlength="24" placeholder="Relay ${i+1}" value="${esc(i+1 in old?old[i+1]:n)}">`
+    :`<input name="n${i+1}" value="${NOT_INST}" disabled title="Board ID ${Math.floor(i/8)+1} is not installed (Relay boards above)">`).join('');
+}
+$('boardsForm').onsubmit=async e=>{e.preventDefault();
+  if(!e.target.querySelector('#modEnBox input:checked'))return msg('boardsMsg','Tick at least one relay board.',1);
+  try{await api('/api/boards',Object.fromEntries(new FormData(e.target)));
+    await new Promise(r=>setTimeout(r,400));await refresh();drawNames(true);if(sched.length)drawSched();
+    msg('boardsMsg','Saved - applied now. Boards that were just ticked get their saved relay states back.');}
+  catch(err){msg('boardsMsg',err.message,1);}};
+
 // ---------- relay names CSV ----------
 function namesCsvDownload(){
   const f=$('namesForm'),L=['relay,name'];
@@ -470,9 +490,10 @@ function namesCsvUpload(inp){
     }
     if(errs.length)return msg('namesMsg',`Not loaded - fix ${file.name}: `+errs.slice(0,3).join('; ')+(errs.length>3?` (+${errs.length-3} more)`:''),1);
     const ks=Object.keys(set);if(!ks.length)return msg('namesMsg',`No relay names found in ${file.name}.`,1);
-    const f=$('namesForm');let changed=0;
-    for(const k of ks){const e=f['n'+k];if(e.value!==set[k]){e.value=set[k];changed++;}}
-    msg('namesMsg',`Loaded ${ks.length} name${ks.length===1?'':'s'} from ${file.name} (${changed} changed) - click Save names to keep them.`);
+    const f=$('namesForm');let changed=0,skipped=0;
+    for(const k of ks){const e=f['n'+k];if(e.disabled||set[k]===NOT_INST){skipped++;continue;}if(e.value!==set[k]){e.value=set[k];changed++;}}
+    msg('namesMsg',`Loaded ${ks.length-skipped} name${ks.length-skipped===1?'':'s'} from ${file.name} (${changed} changed)`
+      +(skipped?`, ${skipped} skipped (${NOT_INST})`:'')+' - click Save names to keep them.');
   };
   rd.onerror=()=>msg('namesMsg','Could not read the file.',1);
   rd.readAsText(file);
@@ -523,10 +544,9 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   $('mbIds').innerHTML=S.modules.map((_,m)=>`<button class="b" onclick="mbSet(${m+1})">Set ID ${m+1}</button>`).join('');
   $('mbMap').textContent=S.modules.map((_,m)=>`${m+1} for relays ${m*8+1}-${m*8+8}`).join(', ');
   $('mbExpect').textContent=S.modules.map((_,m)=>m+1).join(', ');
-  $('namesGrid').innerHTML=S.names.map((n,i)=>`<input name="n${i+1}" maxlength="24" placeholder="Relay ${i+1}" value="${esc(n)}">`).join('');
+  drawNames(false);
  }catch(e){msg('cfgMsg',e.message,1);}}
 $('cfgForm').onsubmit=async e=>{e.preventDefault();
-  if(!e.target.querySelector('#modEnBox input:checked')){msg('cfgMsg','Tick at least one relay board.',1);return;}
   if(!confirm('Save configuration and reboot?'))return;
   const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
   try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`);}catch(err){msg('cfgMsg',err.message,1);}};
