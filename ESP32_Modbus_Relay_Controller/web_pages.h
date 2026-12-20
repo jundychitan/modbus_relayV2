@@ -129,14 +129,8 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <span class="row adm" style="display:none" id="schedBtns"><button class="b sec" onclick="$('csvFile').click()" title="Load schedules from a CSV file">&#8593; CSV</button>
   <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></span></h2>
   <input type="file" id="csvFile" accept=".csv,text/csv,text/plain" style="display:none" onchange="csvUpload(this)">
-  <div id="schedInfo" style="margin-bottom:8px"></div>
-  <div class="mut">Times are the device's local time. Each row fires once, at the start of its minute, on the selected days.
-   Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.
-   Rows with the same time are switched one relay every 0.5 s (ON and OFF), in relay order.<br>
-   <b>CSV:</b> &#8595; saves the list as a file (opens in Excel). &#8593; loads a file and replaces the list - check it, then click Save.
-   Columns: <code>enabled,relay,name,time,action,days</code>, e.g. <code>1,3,Pump,07:00,ON,Mo Tu We Th Fr</code>
-   (days can also be <code>Daily</code>, <code>Weekdays</code> or <code>Weekends</code>; the name column is ignored when loading, and a file without the header may also be just <code>relay,time,action,days</code>).</div>
-  <div class="banner" id="schedDirty" style="display:none;margin:10px 0 0">Unsaved changes - click <b>Save</b> or they won't run.</div>
+  <div id="schedInfo"></div>
+  <div class="banner" id="schedDirty" style="display:none;margin:0 0 8px">Unsaved changes - click <b>Save</b> or they won't run.</div>
   <table id="schedTbl"><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
   <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
 </section>
@@ -332,11 +326,12 @@ function updateSchedInfo(){
   if(!S)return;const I=$('schedInfo'),dl=devLocal();$('schedDirty').style.display=schedDirty?'block':'none';
   if(!S.timeValid||!dl){I.innerHTML='<div class="banner" style="background:#7f1d1d">&#9888; Device clock is not set - schedules will not run. '
     +'Open the Dashboard (it sets the clock from this browser), use Account &rarr; Sync time, or configure NTP / MQTT time.</div>';
+    I.firstChild.style.margin='0 0 8px';
     sched.forEach((s,k)=>{const e=$('nx'+k);if(e)e.textContent='clock not set';});return;}
   const devOff=Math.round((dl.getTime()-S.epoch*1000)/60000),brOff=-new Date().getTimezoneOffset(),skew=S.epoch-Date.now()/1000;
-  let h=`<span class="chip ok">Device clock: ${esc(S.time)} &middot; TZ ${esc(S.tz)} (${fmtOff(devOff)})</span>`;
-  if(devOff!==brOff)h+=`<div class="banner" style="margin-top:8px">&#9888; The device timezone is ${fmtOff(devOff)} but this browser is ${fmtOff(brOff)}, so schedules run at different clock times than you expect. Fix the timezone in Config (Philippines: PHT-8).</div>`;
-  else if(Math.abs(skew)>90)h+=`<div class="banner" style="margin-top:8px">&#9888; The device clock is ${Math.round(Math.abs(skew))} s ${skew>0?'ahead of':'behind'} this browser. Use Account &rarr; Sync time.</div>`;
+  let h='';
+  if(devOff!==brOff)h=`<div class="banner" style="margin:0 0 8px">&#9888; The device timezone is ${fmtOff(devOff)} but this browser is ${fmtOff(brOff)}, so schedules run at different clock times than you expect. Fix the timezone in Config (Philippines: PHT-8).</div>`;
+  else if(Math.abs(skew)>90)h=`<div class="banner" style="margin:0 0 8px">&#9888; The device clock is ${Math.round(Math.abs(skew))} s ${skew>0?'ahead of':'behind'} this browser. Use Account &rarr; Sync time.</div>`;
   I.innerHTML=h;
   sched.forEach((s,k)=>{const e=$('nx'+k);if(e)e.textContent=nextRun(s,dl);});
 }
@@ -502,7 +497,7 @@ function fillTz(){const S=$('tzSel');if(S.options.length)return;
 function setTz(v){fillTz();const S=$('tzSel');S.value=v;if(S.selectedIndex<0||S.value!==v)S.value='custom';$('tzCustom').value=v;tzShow();}
 function tzPick(){const S=$('tzSel');if(S.value!=='custom')$('tzCustom').value=S.value;tzShow();if(S.value==='custom')$('tzCustom').focus();}
 function tzShow(){const c=$('tzSel').value==='custom';$('tzCustom').style.display=c?'':'none';
-  $('tzHint').textContent=c?'e.g. PHT-8, UTC0, CET-1CEST,M3.5.0,M10.5.0/3 (sign is reversed: UTC+8 is written -8)':'POSIX: '+$('tzCustom').value;}
+  $('tzHint').textContent=c?'e.g. PHT-8, UTC0, CET-1CEST,M3.5.0,M10.5.0/3 (sign is reversed: UTC+8 is written -8)':'';$('tzHint').style.display=c?'':'none';}
 async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
   for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','ntp'])f[k].value=c[k]??'';
   setTz(c.tz||'UTC0');
