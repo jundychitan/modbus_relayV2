@@ -35,6 +35,7 @@ struct DeviceSettings {
 
   // Time
   String tz;            // POSIX TZ string
+  String timeTopic;     // MQTT topic with the server's time broadcast; empty = not used
   String ntpServer;     // optional; empty = no NTP (time comes from MQTT / web only)
 
   // Behaviour

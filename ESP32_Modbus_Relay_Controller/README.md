@@ -78,6 +78,7 @@ Frames sent (these match the vendor sheet):
 | → device | `cmnd/<id>/relay/<1..32>` | `ON`, `OFF`, `TOGGLE`, `1`, `0` |
 | → device | `cmnd/<id>/relay/all` | `ON` / `OFF`: online boards only, one relay every 0.5 s |
 | → device | `cmnd/<id>/time` | Unix epoch seconds (UTC), or `{"epoch":1766160000}` |
+| → device | `server_data/timeSync` (shared, set in Config → Time) | `{"time": "2026-12-20T16:31:18+08:00"}` — server time broadcast |
 | → device | `cmnd/<id>/state` | anything: republishes all 32 states |
 | device → | `stat/<id>/relay/<n>` | `ON` / `OFF`, **retained**, published on every confirmed change |
 | device → | `stat/<id>/event` | `{"relay":5,"state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
@@ -100,7 +101,7 @@ Changes that happen outside this controller are therefore published too, with so
 ## 6. Time
 
 * The internal RTC is used for schedules. Pick the local timezone from the list in Config → Time (or choose Custom and type a POSIX TZ string).
-* Sources: MQTT `cmnd/<id>/time`, the web UI (the browser clock is pushed automatically on every dashboard load, or with *Sync time*), and optionally NTP.
+* Sources: the shared MQTT server-time topic (default `server_data/timeSync`, payload `{"time": "2026-12-20T16:31:18+08:00"}`; ISO-8601 with an offset or `Z`, a `timeSync = ` prefix is tolerated, blank topic = off), MQTT `cmnd/<id>/time`, the web UI (the browser clock is pushed automatically on every dashboard load, or with *Sync time*), and optionally NTP.
 * An external timestamp is only applied when it differs from the RTC by **more than 5 s**.
 * Schedules do not run until the clock has been set once.
 

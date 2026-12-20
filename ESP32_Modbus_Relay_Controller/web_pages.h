@@ -175,6 +175,7 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
     <input class="w" name="tz" id="tzCustom" placeholder="POSIX TZ string, e.g. PHT-8" style="display:none;margin-top:6px">
     <div class="mut" id="tzHint"></div></div>
    <div><label class="f">NTP server (optional)</label><input class="w" name="ntp" placeholder="pool.ntp.org"></div>
+   <div><label class="f">MQTT server-time topic (blank = off)</label><input class="w" name="timeTopic" placeholder="server_data/timeSync"></div>
   </div>
   <div class="msg" id="cfgMsg"></div>
  </form>
@@ -503,7 +504,7 @@ function tzPick(){const S=$('tzSel');if(S.value!=='custom')$('tzCustom').value=S
 function tzShow(){const c=$('tzSel').value==='custom';$('tzCustom').style.display=c?'':'none';
   $('tzHint').textContent=c?'e.g. PHT-8, UTC0, CET-1CEST,M3.5.0,M10.5.0/3 (sign is reversed: UTC+8 is written -8)':'';$('tzHint').style.display=c?'':'none';}
 async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
-  for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','ntp'])f[k].value=c[k]??'';
+  for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','ntp','timeTopic'])f[k].value=c[k]??'';
   setTz(c.tz||'UTC0');
   f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
   f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
