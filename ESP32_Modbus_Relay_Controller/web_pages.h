@@ -111,6 +111,7 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
  <a data-t="cfg" class="adm">Config</a><a data-t="users" class="adm">Users</a><a data-t="acct">Account</a>
 </nav>
 <main>
+<div class="banner" id="mqWarn" style="display:none;background:#7f1d1d"></div>
 <div class="banner" id="pwWarn" style="display:none">&#9888; You are using a default or temporary password. Change it on the <a href="#" style="color:#fff" onclick="document.querySelector('nav a[data-t=acct]').click();return false">Account tab</a>.</div>
 
 <!-- DASHBOARD -->
@@ -160,8 +161,9 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   </div>
   <h2 style="margin-top:18px">MQTT</h2>
   <div class="two">
+   <div style="grid-column:1/-1"><label class="f">Status</label><div id="mqStat" class="mut"></div></div>
    <div><label class="f">Enabled</label><select name="mqttEn"><option value="1">Yes</option><option value="0">No</option></select></div>
-   <div><label class="f">Broker host / IP</label><input class="w" name="mqttHost"></div>
+   <div><label class="f">Broker host / IP (the broker computer's LAN address, not localhost)</label><input class="w" name="mqttHost" placeholder="e.g. 192.168.1.50"></div>
    <div><label class="f">Port</label><input class="w" name="mqttPort" type="number" min="1" max="65535"></div>
    <div><label class="f">Username</label><input class="w" name="mqttUser"></div>
    <div><label class="f">Password <span id="mpSet"></span></label><input class="w" name="mqttPass" type="password" placeholder="leave blank to keep">
@@ -266,11 +268,13 @@ function render(){
   c.push(`<span class="chip ${S.timeValid?'ok':'bad'}">&#128337; ${esc(S.time)}</span>`);
   c.push(`<span class="chip ${S.ip?'ok':'bad'}">WiFi ${S.ip?esc(S.ip)+' '+S.rssi+' dBm':'not connected'}</span>`);
   if(S.ap)c.push(`<span class="chip">AP ${esc(S.mac)} active</span>`);
-  c.push(`<span class="chip ${S.mqtt?'ok':(S.mqttEn?'bad':'')}">MQTT ${S.mqtt?'connected':(S.mqttEn?'disconnected':'disabled')}</span>`);
+  c.push(`<span class="chip ${S.mqtt?'ok':(S.mqttEn?'bad':'')}" title="${esc(S.mqttStatus||'')}">MQTT ${S.mqtt?'connected':(S.mqttEn?'disconnected':'disabled')}</span>`);
   S.modules.forEach((o,i)=>c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`));
   c.push(`<span class="chip">up ${fmtUp(S.uptime)}</span>`);
   $('chips').innerHTML=c.join('');
   $('pwWarn').style.display=S.mustChangePw?'block':'none';
+  const mq=$('mqStat');if(mq){mq.textContent=S.mqttStatus||'';mq.style.color=S.mqtt?'#4ade80':(S.mqttEn?'#f87171':'');}
+  const mw=$('mqWarn');if(mw){mw.style.display=S.mqttEn&&!S.mqtt&&!/^connecting/.test(S.mqttStatus||'')?'block':'none';mw.textContent='\u26A0 MQTT: '+(S.mqttStatus||'not connected')+'. Check Config → MQTT.';}
   $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
   let h='';
   for(let m=0;m<S.modules.length;m++){
