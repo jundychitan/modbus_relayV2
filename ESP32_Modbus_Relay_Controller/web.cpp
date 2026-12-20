@@ -170,6 +170,7 @@ static void handleGetConfig(AsyncWebServerRequest* r) {
   d["mqttUser"]   = g_cfg.mqttUser;
   d["tz"]         = g_cfg.tz;
   d["ntp"]        = g_cfg.ntpServer;
+  d["timeTopic"]  = g_cfg.timeTopic;
   d["restore"]    = g_cfg.restoreOnBoot;
   d["mac"]        = g_macStr;
   d["defaultId"]  = defaultDeviceId();
@@ -218,6 +219,8 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   if (param(r, "clearMqttPass") == "1") g_cfg.mqttPass = "";
   g_cfg.tz          = param(r, "tz").length() ? param(r, "tz") : String(DEFAULT_TZ);
   g_cfg.ntpServer   = param(r, "ntp");
+  g_cfg.timeTopic   = param(r, "timeTopic");
+  g_cfg.timeTopic.trim();
   g_cfg.restoreOnBoot = param(r, "restore") == "1";
   settingsSave();
   Serial.println("[WEB] configuration saved, rebooting");

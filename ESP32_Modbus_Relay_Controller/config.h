@@ -71,6 +71,7 @@ static_assert(NUM_RELAYS >= 1 && NUM_RELAYS <= 32, "relay masks are 32-bit: at m
 // ---------------------------------------------------------------------------------------------
 #define TIME_SYNC_THRESHOLD_S    5          // only adjust RTC when drift exceeds this
 #define TIME_VALID_EPOCH         1704067200 // 2024-01-01 — anything before = clock not set
+#define DEFAULT_TIME_TOPIC       "server_data/timeSync"   // shared server time broadcast
 #define DEFAULT_TZ               "UTC0"     // POSIX TZ string, e.g. "PST8PDT,M3.2.0,M11.1.0"
 
 // ---------------------------------------------------------------------------------------------

@@ -16,5 +16,9 @@ void   timeApplyTz();                       // re-apply after TZ change
 bool   timeIsValid();
 // Returns: 1 = clock updated, 0 = within threshold (no change), -1 = rejected (invalid epoch)
 int    timeSyncFromEpoch(int64_t epochUtc, const char* source);
+// Parse an ISO-8601 time such as "2026-12-20T16:31:18+08:00" (also "...Z", "+0800", fractions,
+// or a space instead of 'T'). Without an offset it is taken as the device's local time.
+// Returns false if the text is not a valid date/time.
+bool   timeParseIso(const char* s, int64_t& epochUtc);
 String timeLocalString();                   // "2026-12-19 14:03:22" or "not set"
 uint32_t timeLastSyncAgeS();                // seconds since last external sync (0xFFFFFFFF = never)

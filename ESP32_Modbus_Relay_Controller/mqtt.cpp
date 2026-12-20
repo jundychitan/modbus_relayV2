@@ -60,11 +60,39 @@ static bool parseOnOff(String p, bool& on, bool& toggle) {
   return false;
 }
 
+// Shared server time broadcast, e.g. topic server_data/timeSync with payload
+//   {"time": "2026-12-20T16:31:18+08:00"}   (also accepted: a "timeSync = " prefix before the JSON,
+//   a bare ISO time, or {"epoch": 1766219478}). Applied only if the RTC is off by > 5 s.
+static void onServerTime(const String& p) {
+  int64_t epoch = 0;
+  bool ok = false;
+  int brace = p.indexOf('{');
+  if (brace >= 0) {
+    JsonDocument d;
+    if (!deserializeJson(d, p.c_str() + brace)) {
+      if (d["time"].is<const char*>())  ok = timeParseIso(d["time"].as<const char*>(), epoch);
+      else if (d["epoch"].is<int64_t>()) { epoch = d["epoch"].as<int64_t>(); ok = true; }
+    }
+  } else {
+    String v = p; v.trim();
+    int eq = v.indexOf('=');
+    if (eq >= 0) { v = v.substring(eq + 1); v.trim(); }
+    ok = timeParseIso(v.c_str(), epoch);
+  }
+  if (!ok) {
+    Serial.printf("[TIME] could not read the time in %s: %s\n", g_cfg.timeTopic.c_str(), p.c_str());
+    return;
+  }
+  if (epoch > 100000000000LL) epoch /= 1000;    // milliseconds
+  timeSyncFromEpoch(epoch, "mqtt server time");  // logs only when the clock is actually changed
+}
+
 static void onMessage(char* topicC, uint8_t* payload, unsigned int len) {
   String t(topicC);
   String p;
   p.reserve(len);
   for (unsigned int i = 0; i < len; i++) p += (char)payload[i];
+  if (g_cfg.timeTopic.length() && t == g_cfg.timeTopic) { onServerTime(p); return; }
   if (!t.startsWith(s_cmndPrefix)) return;
   String leaf = t.substring(s_cmndPrefix.length());
   Serial.printf("[MQTT] <- %s : %s\n", t.c_str(), p.c_str());
@@ -128,6 +156,10 @@ static void tryConnect() {
   Serial.printf("[MQTT] connected as %s\n", clientId.c_str());
   s_mqtt.publish(lwt.c_str(), "Online", true);
   s_mqtt.subscribe((s_cmndPrefix + "#").c_str(), 1);
+  if (g_cfg.timeTopic.length()) {
+    s_mqtt.subscribe(g_cfg.timeTopic.c_str(), 0);
+    Serial.printf("[MQTT] listening for server time on %s\n", g_cfg.timeTopic.c_str());
+  }
   publishAllStates();      // bring retained states up to date after an outage
   publishHeartbeat();
   s_lastHeartbeat = millis();

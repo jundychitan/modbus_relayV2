@@ -56,6 +56,7 @@ void settingsLoad() {
   g_cfg.mqttPass     = p.getString("mqPass", "");
   g_cfg.tz           = p.getString("tz", DEFAULT_TZ);
   g_cfg.ntpServer    = p.getString("ntp", "");
+  g_cfg.timeTopic    = p.isKey("tmTopic") ? p.getString("tmTopic", "") : String(DEFAULT_TIME_TOPIC);
   g_cfg.restoreOnBoot= p.getBool("restore", true);
   p.end();
   if (g_cfg.apPass.length() < 8) g_cfg.apPass = AP_DEFAULT_PASSWORD;
@@ -78,6 +79,7 @@ void settingsSave() {
   p.putString("mqPass",  g_cfg.mqttPass);
   p.putString("tz",      g_cfg.tz);
   p.putString("ntp",     g_cfg.ntpServer);
+  p.putString("tmTopic", g_cfg.timeTopic);
   p.putBool  ("restore", g_cfg.restoreOnBoot);
   p.end();
 }
