@@ -217,7 +217,11 @@ static void handleNames(AsyncWebServerRequest* r) {
     String key = "n" + String(i + 1);
     String v = param(r, key.c_str());
     v.trim();
-    if (v.length() > 24) v = v.substring(0, 24);
+    // keep at most 24 characters (not bytes), never cutting a UTF-8 character in half
+    unsigned chars = 0, cut = 0;
+    for (; cut < v.length(); cut++)
+      if ((v[cut] & 0xC0) != 0x80 && ++chars > 24) break;
+    v = v.substring(0, cut);
     g_relayNames[i] = v;
   }
   saveRelayNames();
