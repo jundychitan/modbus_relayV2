@@ -57,7 +57,7 @@ button.b:disabled{opacity:.5}
 .banner{background:var(--warn);padding:10px 14px;border-radius:8px;margin-bottom:16px}
 label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 input,select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:14px}
-input.w{width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+input.w,select.w{width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 @media(max-width:640px){.two{grid-template-columns:1fr}}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;white-space:nowrap}
@@ -159,7 +159,9 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   </div>
   <h2 style="margin-top:18px">Time</h2>
   <div class="two">
-   <div><label class="f">POSIX timezone (e.g. UTC0, CET-1CEST,M3.5.0,M10.5.0/3, PST8PDT,M3.2.0,M11.1.0, PHT-8)</label><input class="w" name="tz"></div>
+   <div><label class="f">Timezone</label><select class="w" id="tzSel" onchange="tzPick()"></select>
+    <input class="w" name="tz" id="tzCustom" placeholder="POSIX TZ string, e.g. PHT-8" style="display:none;margin-top:6px">
+    <div class="mut" id="tzHint"></div></div>
    <div><label class="f">NTP server (optional)</label><input class="w" name="ntp" placeholder="pool.ntp.org"></div>
   </div>
   <div class="msg" id="cfgMsg"></div>
@@ -336,8 +338,37 @@ async function saveSched(){try{await api('/api/schedules',{data:JSON.stringify(s
   catch(e){msg('schedMsg',e.message,1);}}
 
 // ---------- config ----------
+// Timezones as POSIX TZ strings (what the ESP32 uses); daylight-saving rules are built in.
+const TZS=[
+ ['Asia / Pacific',[['Philippines - Manila (UTC+8)','PHT-8'],['Singapore (UTC+8)','SGT-8'],['Malaysia - Kuala Lumpur (UTC+8)','MYT-8'],
+  ['China - Beijing, Shanghai (UTC+8)','CST-8'],['Hong Kong (UTC+8)','HKT-8'],['Taiwan - Taipei (UTC+8)','CST-8'],['Australia - Perth (UTC+8)','AWST-8'],
+  ['Indonesia - Jakarta (UTC+7)','WIB-7'],['Thailand, Vietnam (UTC+7)','ICT-7'],['Bangladesh - Dhaka (UTC+6)','BST-6'],['Nepal (UTC+5:45)','NPT-5:45'],
+  ['India, Sri Lanka (UTC+5:30)','IST-5:30'],['Pakistan (UTC+5)','PKT-5'],['Japan - Tokyo (UTC+9)','JST-9'],['Korea - Seoul (UTC+9)','KST-9'],
+  ['Australia - Darwin (UTC+9:30)','ACST-9:30'],['Australia - Adelaide (UTC+9:30, DST)','ACST-9:30ACDT,M10.1.0,M4.1.0/3'],
+  ['Australia - Brisbane (UTC+10)','AEST-10'],['Australia - Sydney, Melbourne (UTC+10, DST)','AEST-10AEDT,M10.1.0,M4.1.0/3'],
+  ['Guam (UTC+10)','ChST-10'],['New Zealand - Auckland (UTC+12, DST)','NZST-12NZDT,M9.5.0,M4.1.0/3']]],
+ ['Middle East / Africa',[['UAE - Dubai (UTC+4)','GST-4'],['Iran - Tehran (UTC+3:30)','IRST-3:30'],['Saudi Arabia - Riyadh (UTC+3)','AST-3'],
+  ['Turkey - Istanbul (UTC+3)','TRT-3'],['Kenya - Nairobi (UTC+3)','EAT-3'],['Egypt - Cairo (UTC+2, DST)','EET-2EEST,M4.5.5/0,M10.5.4/24'],
+  ['South Africa (UTC+2)','SAST-2'],['Nigeria - Lagos (UTC+1)','WAT-1']]],
+ ['Europe',[['UK - London (UTC+0, DST)','GMT0BST,M3.5.0/1,M10.5.0'],['Ireland - Dublin (UTC+0, DST)','GMT0IST,M3.5.0/1,M10.5.0'],
+  ['Portugal - Lisbon (UTC+0, DST)','WET0WEST,M3.5.0/1,M10.5.0'],['Central Europe - Paris, Berlin, Rome (UTC+1, DST)','CET-1CEST,M3.5.0,M10.5.0/3'],
+  ['Eastern Europe - Athens, Kyiv (UTC+2, DST)','EET-2EEST,M3.5.0/3,M10.5.0/4'],['Russia - Moscow (UTC+3)','MSK-3']]],
+ ['Americas',[['US Eastern - New York (UTC-5, DST)','EST5EDT,M3.2.0,M11.1.0'],['US Central - Chicago (UTC-6, DST)','CST6CDT,M3.2.0,M11.1.0'],
+  ['US Mountain - Denver (UTC-7, DST)','MST7MDT,M3.2.0,M11.1.0'],['US Arizona - Phoenix (UTC-7)','MST7'],['US Pacific - Los Angeles (UTC-8, DST)','PST8PDT,M3.2.0,M11.1.0'],
+  ['US Alaska (UTC-9, DST)','AKST9AKDT,M3.2.0,M11.1.0'],['US Hawaii (UTC-10)','HST10'],['Canada Atlantic - Halifax (UTC-4, DST)','AST4ADT,M3.2.0,M11.1.0'],
+  ['Canada Newfoundland (UTC-3:30, DST)','NST3:30NDT,M3.2.0,M11.1.0'],['Mexico - Mexico City (UTC-6)','CST6'],['Colombia, Peru (UTC-5)','COT5'],
+  ['Brazil - Sao Paulo (UTC-3)','BRT3'],['Argentina - Buenos Aires (UTC-3)','ART3']]],
+ ['Fixed UTC offset (no DST)',[['UTC (UTC+0)','UTC0']].concat(Array.from({length:26},(_,i)=>i-12).filter(h=>h).map(h=>[`UTC${h>0?'+':''}${h}`,`UTC${h>0?'-':'+'}${Math.abs(h)}`]))]];
+function fillTz(){const S=$('tzSel');if(S.options.length)return;
+  S.innerHTML=TZS.map(([g,l])=>`<optgroup label="${g}">`+l.map(([n,v])=>`<option value="${esc(v)}">${esc(n)}</option>`).join('')+'</optgroup>').join('')
+   +'<option value="custom">Custom (type a POSIX TZ string)...</option>';}
+function setTz(v){fillTz();const S=$('tzSel');S.value=v;if(S.selectedIndex<0||S.value!==v)S.value='custom';$('tzCustom').value=v;tzShow();}
+function tzPick(){const S=$('tzSel');if(S.value!=='custom')$('tzCustom').value=S.value;tzShow();if(S.value==='custom')$('tzCustom').focus();}
+function tzShow(){const c=$('tzSel').value==='custom';$('tzCustom').style.display=c?'':'none';
+  $('tzHint').textContent=c?'e.g. PHT-8, UTC0, CET-1CEST,M3.5.0,M10.5.0/3 (sign is reversed: UTC+8 is written -8)':'POSIX: '+$('tzCustom').value;}
 async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
-  for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','tz','ntp'])f[k].value=c[k]??'';
+  for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','ntp'])f[k].value=c[k]??'';
+  setTz(c.tz||'UTC0');
   f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
   f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
   $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
