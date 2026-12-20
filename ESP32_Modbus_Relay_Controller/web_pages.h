@@ -65,7 +65,7 @@ th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;
 border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6px 0}
 .mlabel{display:none}
 #usersTbl td.u-act{text-align:right;white-space:nowrap}#usersTbl .chip{white-space:nowrap}
-#schedHead{flex-wrap:wrap;gap:8px}#schedHead>.row{justify-content:flex-end;margin-left:auto}.mut code{overflow-wrap:anywhere}
+#schedHead,#namesHead{flex-wrap:wrap;gap:8px}#schedHead>.row,#namesHead>.row{justify-content:flex-end;margin-left:auto}.mut code{overflow-wrap:anywhere}
 /* Schedules on phones: each row becomes a card - controls, then days, then next run */
 @media(max-width:700px){
  #schedTbl thead{display:none}
@@ -183,8 +183,15 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <div class="msg" id="cfgMsg"></div>
  </form>
 
- <form class="card" id="namesForm"><h2>Relay names <button class="b">Save names</button></h2>
-  <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div></form>
+ <form class="card" id="namesForm"><h2 id="namesHead">Relay names <span class="row">
+  <button type="button" class="b sec" onclick="namesCsvDownload()" title="Save the names below as a CSV file">&#8595; CSV</button>
+  <button type="button" class="b sec" onclick="$('namesFile').click()" title="Load names from a CSV file">&#8593; CSV</button>
+  <button class="b">Save names</button></span></h2>
+  <input type="file" id="namesFile" accept=".csv,text/csv,text/plain" style="display:none" onchange="namesCsvUpload(this)">
+  <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div>
+  <div class="mut" style="margin-top:6px"><b>CSV:</b> &#8595; saves all names as <code>relay,name</code> (opens in Excel).
+   &#8593; fills in the names from a file - only the relays listed in it change - then click <b>Save names</b>.
+   Example: <code>1,Hall lights</code>. Max 24 characters per name; a blank name clears it.</div></form>
 
  <div class="card"><h2>Modbus address assignment</h2>
   <div class="mut">All boards ship with the same address, so they conflict on a shared bus. Assign addresses one board at a time:<br>
@@ -421,6 +428,45 @@ function csvUpload(inp){
     msg('schedMsg',`Loaded ${out.length} row${out.length===1?'':'s'} from ${file.name} - check them, then click Save.`);
   };
   rd.onerror=()=>msg('schedMsg','Could not read the file.',1);
+  rd.readAsText(file);
+}
+// ---------- relay names CSV ----------
+function namesCsvDownload(){
+  const f=$('namesForm'),L=['relay,name'];
+  for(let i=1;i<=S.relays.length;i++)L.push(i+','+csvCell(f['n'+i].value.trim()));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')+'\r\n'],{type:'text/csv'}));
+  a.download=`relay-names-${S.id}.csv`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
+  msg('namesMsg',`Downloaded ${S.relays.length} relay names.`);
+}
+function namesCsvUpload(inp){
+  const file=inp.files[0];inp.value='';if(!file)return;
+  if(file.size>16384)return msg('namesMsg','That file is too big for a list of relay names (max 16 KB).',1);
+  const rd=new FileReader();
+  rd.onload=()=>{
+    const rows=csvParse(String(rd.result)).map((r,i)=>({r,line:i+1})).filter(x=>x.r.some(c=>c.trim()!==''));
+    let cr=0,cn=1;
+    if(rows.length&&!/^\s*\d+\s*$/.test(rows[0].r[0]||'')){          // header row: find the columns by name
+      const h=rows.shift().r.map(c=>c.trim().toLowerCase());
+      cr=h.findIndex(c=>c.startsWith('relay')||c.startsWith('ch')||c==='no'||c==='#');cn=h.findIndex(c=>c.startsWith('name')||c.startsWith('label'));
+      if(cr<0||cn<0)return msg('namesMsg','CSV header must have relay and name columns (or leave the header out: relay,name).',1);
+    }
+    const N=S.relays.length,set={},errs=[];
+    for(const {r,line} of rows){
+      const raw=(r[cr]||'').trim(),rel=+raw,name=(r[cn]||'').trim();
+      if(!/^\d+(\.0+)?$/.test(raw)||rel<1||rel>N){errs.push(`line ${line}: relay "${raw}" (1-${N})`);continue;}
+      if(rel in set){errs.push(`line ${line}: relay ${rel} listed twice`);continue;}
+      if(name.length>24){errs.push(`line ${line}: name "${name}" is longer than 24 characters`);continue;}
+      set[rel]=name;
+    }
+    if(errs.length)return msg('namesMsg',`Not loaded - fix ${file.name}: `+errs.slice(0,3).join('; ')+(errs.length>3?` (+${errs.length-3} more)`:''),1);
+    const ks=Object.keys(set);if(!ks.length)return msg('namesMsg',`No relay names found in ${file.name}.`,1);
+    const f=$('namesForm');let changed=0;
+    for(const k of ks){const e=f['n'+k];if(e.value!==set[k]){e.value=set[k];changed++;}}
+    msg('namesMsg',`Loaded ${ks.length} name${ks.length===1?'':'s'} from ${file.name} (${changed} changed) - click Save names to keep them.`);
+  };
+  rd.onerror=()=>msg('namesMsg','Could not read the file.',1);
   rd.readAsText(file);
 }
 function addSched(){sched.push({en:1,r:1,h:7,m:0,a:1,d:127});schedDirty=true;drawSched();}
