@@ -35,7 +35,7 @@ header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 2
 .loc{font-size:26px;font-weight:700;letter-spacing:.3px}
 .sub{color:var(--mut);font-size:13px;margin-top:2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mut)}
 .chip.ok{color:#4ade80;border-color:#166534}.chip.bad{color:#f87171;border-color:#7f1d1d}
 nav{display:flex;gap:4px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
 nav a{padding:11px 14px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
@@ -64,7 +64,8 @@ th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;
 .temp{font-family:monospace;font-size:20px;letter-spacing:1px;background:var(--bg);border:1px solid var(--line);
 border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6px 0}
 .mlabel{display:none}
-#usersTbl td.u-act{text-align:right;white-space:nowrap}
+#usersTbl td.u-act{text-align:right;white-space:nowrap}#usersTbl .chip{white-space:nowrap}
+#schedHead{flex-wrap:wrap;gap:8px}#schedHead>.row{justify-content:flex-end;margin-left:auto}.mut code{overflow-wrap:anywhere}
 /* Schedules on phones: each row becomes a card - controls, then days, then next run */
 @media(max-width:700px){
  #schedTbl thead{display:none}
@@ -124,12 +125,17 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 
 <!-- SCHEDULES -->
 <section id="sched">
- <div class="card"><h2>Schedules <span class="row adm" style="display:none" id="schedBtns">
-  <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></h2>
+ <div class="card"><h2 id="schedHead">Schedules <span class="row"><button class="b sec" onclick="csvDownload()" title="Save the schedules below as a CSV file">&#8595; CSV</button>
+  <span class="row adm" style="display:none" id="schedBtns"><button class="b sec" onclick="$('csvFile').click()" title="Load schedules from a CSV file">&#8593; CSV</button>
+  <button class="b sec" onclick="addSched()">+ Add</button><button class="b" onclick="saveSched()">Save</button></span></span></h2>
+  <input type="file" id="csvFile" accept=".csv,text/csv,text/plain" style="display:none" onchange="csvUpload(this)">
   <div id="schedInfo" style="margin-bottom:8px"></div>
   <div class="mut">Times are the device's local time. Each row fires once, at the start of its minute, on the selected days.
    Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.
-   Rows with the same time are switched one relay every 0.5 s (ON and OFF), in relay order.</div>
+   Rows with the same time are switched one relay every 0.5 s (ON and OFF), in relay order.<br>
+   <b>CSV:</b> &#8595; saves the list as a file (opens in Excel). &#8593; loads a file and replaces the list - check it, then click Save.
+   Columns: <code>enabled,relay,name,time,action,days</code>, e.g. <code>1,3,Pump,07:00,ON,Mo Tu We Th Fr</code>
+   (days can also be <code>Daily</code>, <code>Weekdays</code> or <code>Weekends</code>; the name column is ignored when loading, and a file without the header may also be just <code>relay,time,action,days</code>).</div>
   <div class="banner" id="schedDirty" style="display:none;margin:10px 0 0">Unsaved changes - click <b>Save</b> or they won't run.</div>
   <table id="schedTbl"><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
   <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
@@ -277,7 +283,7 @@ function render(){
 }
 async function refresh(){
   try{const s=await api('/api/state');S=s;isAdmin=s.role==='admin';
-    document.body.classList.toggle('admin',isAdmin);$('schedBtns').style.display=isAdmin?'flex':'none';
+    document.body.classList.toggle('admin',isAdmin);$('schedBtns').style.display=isAdmin?'contents':'none';
     $('whoami').textContent=`Signed in as ${s.user} (${s.role})`;
     for(const k in pending)if(Date.now()-pending[k]>4000||S.relays[k]===pendingTarget[k])delete pending[k];
     render();
@@ -341,6 +347,81 @@ function drawSched(){
       <td class="c-del">${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);schedDirty=true;drawSched()">&times;</button>`:''}</td></tr>`;
   }).join('')||'<tr><td colspan="7" class="mut">No schedules</td></tr>';
   updateSchedInfo();
+}
+// ---------- schedules CSV ----------
+const maxSched=()=>(S&&S.maxSched)||64;
+function csvCell(v){v=String(v);return /[",;\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
+function csvDownload(){
+  const L=['enabled,relay,name,time,action,days'];
+  for(const s of sched)L.push([s.en?1:0,s.r,S.names[s.r-1]||'',String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0'),
+    s.a?'ON':'OFF',DAYS.filter((_,b)=>s.d&(1<<b)).join(' ')].map(csvCell).join(','));
+  const day=(S.time||'').slice(0,10).replace(/-/g,'');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')+'\r\n'],{type:'text/csv'}));
+  a.download=`schedules-${S.id}${day?'-'+day:''}.csv`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
+  msg('schedMsg',`Downloaded ${sched.length} schedule${sched.length===1?'':'s'}${schedDirty?' (including unsaved changes)':''}.`);
+}
+function csvParse(t){                       // RFC 4180-ish; also accepts ';' (Excel in some locales)
+  t=t.replace(/^\ufeff/,'');
+  const first=t.split(/\r?\n/,1)[0],sep=(first.split(';').length>first.split(',').length)?';':',';
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}
+    else if(c==='"')q=true;
+    else if(c===sep){row.push(f);f='';}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f='';}
+    else f+=c;}
+  if(f!==''||row.length){row.push(f);rows.push(row);}
+  return rows;
+}
+function csvBool(v,def){v=v.trim().toLowerCase();if(v==='')return def;
+  if(['1','on','yes','y','true','enabled','x'].includes(v))return 1;if(['0','off','no','n','false','disabled'].includes(v))return 0;return null;}
+function csvTime(v){const m=v.trim().match(/^(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?\s*([ap])?\.?m?\.?$/i);if(!m)return null;
+  let h=+m[1];const mi=+m[2],ap=(m[3]||'').toLowerCase();
+  if(ap){if(h<1||h>12)return null;h=h%12+(ap==='p'?12:0);}
+  return h<=23&&mi<=59?[h,mi]:null;}
+function csvDays(v){v=v.trim().toLowerCase();
+  if(['daily','all','everyday','every day','*'].includes(v))return 127;if(v==='weekdays')return 62;if(v==='weekends')return 65;
+  let d=0;for(const tok of v.split(/[^a-z]+/).filter(Boolean)){const b=DAYS.findIndex(x=>tok.startsWith(x.toLowerCase()));if(b<0)return null;d|=1<<b;}
+  return d||null;}
+function csvUpload(inp){
+  const file=inp.files[0];inp.value='';if(!file)return;
+  if(file.size>65536)return msg('schedMsg','That file is too big for a schedule list (max 64 KB).',1);
+  const rd=new FileReader();
+  rd.onload=()=>{
+    const rows=csvParse(String(rd.result)).map((r,i)=>({r,line:i+1})).filter(x=>x.r.some(c=>c.trim()!==''));
+    let col=null;                                                // no header: go by column count
+    const byCount=n=>n>=6?{enabled:0,relay:1,time:3,action:4,days:5}:n===5?{enabled:0,relay:1,time:2,action:3,days:4}:{enabled:-1,relay:0,time:1,action:2,days:3};
+    if(rows.length&&rows[0].r.some(c=>/relay/i.test(c))){        // header row: map columns by name
+      const h=rows.shift().r.map(c=>c.trim().toLowerCase());
+      const find=(...n)=>h.findIndex(c=>n.some(x=>c.startsWith(x)));
+      col={enabled:find('en','on','active'),relay:find('relay','ch'),time:find('time'),action:find('action','state','cmd'),days:find('day')};
+      if(col.relay<0||col.time<0||col.action<0||col.days<0)return msg('schedMsg','CSV header must have relay, time, action and days columns.',1);
+    }
+    const out=[],errs=[];
+    for(const {r,line} of rows){
+      const cc=col||byCount(r.length);
+      const g=k=>cc[k]>=0&&cc[k]<r.length?r[cc[k]]:'';
+      const rel=+g('relay').trim(),tm=csvTime(g('time')),act=csvBool(g('action'),null),en=csvBool(g('enabled'),1),d=csvDays(g('days'));
+      const bad=[];
+      if(!Number.isInteger(rel)||rel<1||rel>S.relays.length)bad.push(`relay "${g('relay')}" (1-${S.relays.length})`);
+      if(!tm)bad.push(`time "${g('time')}" (HH:MM)`);
+      if(act===null)bad.push(`action "${g('action')}" (ON/OFF)`);
+      if(en===null)bad.push(`enabled "${g('enabled')}" (1/0)`);
+      if(!d)bad.push(`days "${g('days')}" (e.g. Mo Tu We, Daily)`);
+      if(bad.length)errs.push(`line ${line}: ${bad.join(', ')}`);
+      else out.push({en,r:rel,h:tm[0],m:tm[1],a:act,d});
+    }
+    if(errs.length)return msg('schedMsg',`Not loaded - fix ${file.name}: `+errs.slice(0,3).join('; ')+(errs.length>3?` (+${errs.length-3} more)`:''),1);
+    if(!out.length)return msg('schedMsg',`No schedule rows found in ${file.name}.`,1);
+    if(out.length>maxSched())return msg('schedMsg',`${file.name} has ${out.length} rows; the device holds at most ${maxSched()}.`,1);
+    if(!confirm(`Replace the ${sched.length} schedule${sched.length===1?'':'s'} on screen with ${out.length} from ${file.name}?\n\nNothing changes on the device until you click Save.`))return;
+    sched=out;schedDirty=true;drawSched();
+    msg('schedMsg',`Loaded ${out.length} row${out.length===1?'':'s'} from ${file.name} - check them, then click Save.`);
+  };
+  rd.onerror=()=>msg('schedMsg','Could not read the file.',1);
+  rd.readAsText(file);
 }
 function addSched(){sched.push({en:1,r:1,h:7,m:0,a:1,d:127});schedDirty=true;drawSched();}
 async function saveSched(){try{await api('/api/schedules',{data:JSON.stringify(sched)});await loadSched();
