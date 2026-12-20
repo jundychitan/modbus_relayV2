@@ -25,7 +25,8 @@ static void publishRelayState(uint8_t ch, bool on) {
 }
 
 static void publishAllStates() {
-  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) publishRelayState(ch, relayGet(ch));
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++)
+    if (relayChannelEnabled(ch)) publishRelayState(ch, relayGet(ch));   // disabled boards: nothing to report
 }
 
 static void publishHeartbeat() {
@@ -44,8 +45,10 @@ static void publishHeartbeat() {
   d["relays"]   = relayMask();                      // bit0 = relay 1
   JsonArray mods = d["modules"].to<JsonArray>();
   for (uint8_t m = 0; m < NUM_MODULES; m++) mods.add(moduleOnline(m));
+  JsonArray men = d["modEn"].to<JsonArray>();                // false = board disabled in Config
+  for (uint8_t m = 0; m < NUM_MODULES; m++) men.add(moduleEnabled(m));
   d["ap"]       = networkApActive();
-  char buf[512];
+  char buf[768];
   size_t n = serializeJson(d, buf, sizeof(buf));
   s_mqtt.publish(topic("tele", "heartbeat").c_str(), (const uint8_t*)buf, n, false);
 }
@@ -107,6 +110,10 @@ static void onMessage(char* topicC, uint8_t* payload, unsigned int len) {
     }
     int n = which.toInt();
     if (n < 1 || n > NUM_RELAYS) return;
+    if (!relayChannelEnabled(n - 1)) {
+      Serial.printf("[MQTT] relay %d ignored: its board is disabled in Config\n", n);
+      return;
+    }
     if (toggle) relayToggle(n - 1, RelaySource::Mqtt);
     else        relayRequest(n - 1, on, RelaySource::Mqtt);
     // Feedback is published by loop() once the board has acknowledged the write.

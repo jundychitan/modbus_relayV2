@@ -39,6 +39,7 @@ struct DeviceSettings {
   String ntpServer;     // optional; empty = no NTP (time comes from MQTT / web only)
 
   // Behaviour
+  uint8_t modulesEnabled; // bit m = board at Modbus ID m+1 is connected; others are never polled
   bool restoreOnBoot;   // restore last relay states with staggered power-up
 };
 

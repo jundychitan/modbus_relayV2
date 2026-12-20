@@ -98,6 +98,7 @@ void setup() {
                 g_macStr.c_str(), g_cfg.deviceId.c_str(), g_cfg.location.c_str());
 
   // 1) Relays first: the staggered restore runs in the Modbus task while WiFi comes up.
+  relaysSetEnabledModules(g_cfg.modulesEnabled);
   relaysBegin();
   uint32_t saved = g_cfg.restoreOnBoot ? loadRelayStateMask() : 0;
   Serial.printf("[SYS] restoring relay mask 0x%08lX with %d ms stagger\n", (unsigned long)saved, STAGGER_DELAY_MS);

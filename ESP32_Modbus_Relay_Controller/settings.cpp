@@ -58,6 +58,8 @@ void settingsLoad() {
   g_cfg.ntpServer    = p.getString("ntp", "");
   g_cfg.timeTopic    = p.isKey("tmTopic") ? p.getString("tmTopic", "") : String(DEFAULT_TIME_TOPIC);
   g_cfg.restoreOnBoot= p.getBool("restore", true);
+  g_cfg.modulesEnabled = p.getUChar("modEn", ALL_MODULES_MASK) & ALL_MODULES_MASK;
+  if (!g_cfg.modulesEnabled) g_cfg.modulesEnabled = ALL_MODULES_MASK;
   p.end();
   if (g_cfg.apPass.length() < 8) g_cfg.apPass = AP_DEFAULT_PASSWORD;
 }
@@ -81,6 +83,7 @@ void settingsSave() {
   p.putString("ntp",     g_cfg.ntpServer);
   p.putString("tmTopic", g_cfg.timeTopic);
   p.putBool  ("restore", g_cfg.restoreOnBoot);
+  p.putUChar ("modEn",   g_cfg.modulesEnabled);
   p.end();
 }
 

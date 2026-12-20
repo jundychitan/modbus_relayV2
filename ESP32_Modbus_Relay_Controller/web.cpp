@@ -120,6 +120,8 @@ static void handleState(AsyncWebServerRequest* r) {
   for (uint8_t i = 0; i < NUM_RELAYS; i++) { rel.add(relayGet(i) ? 1 : 0); nam.add(g_relayNames[i]); }
   JsonArray mod = d["modules"].to<JsonArray>();
   for (uint8_t m = 0; m < NUM_MODULES; m++) mod.add(moduleOnline(m));
+  JsonArray men = d["modEn"].to<JsonArray>();          // board enabled (connected) in Config
+  for (uint8_t m = 0; m < NUM_MODULES; m++) men.add(moduleEnabled(m));
   String out;
   serializeJson(d, out);
   sendJson(r, 200, out);
@@ -131,6 +133,9 @@ static void handleRelay(AsyncWebServerRequest* r) {
   String st = param(r, "state");
   st.toLowerCase();
   if (ch < 1 || ch > NUM_RELAYS) return sendErr(r, 400, "ch must be 1.." + String(NUM_RELAYS));
+  if (!relayChannelEnabled(ch - 1))
+    return sendErr(r, 400, "relay " + String(ch) + " is on board ID " + String((ch - 1) / RELAYS_PER_MODULE + 1) +
+                           ", which is disabled in Config");
   bool ok;
   if      (st == "toggle") ok = relayToggle(ch - 1, RelaySource::Web);
   else if (st == "on" || st == "1")  ok = relayRequest(ch - 1, true,  RelaySource::Web);
@@ -170,6 +175,8 @@ static void handleGetConfig(AsyncWebServerRequest* r) {
   d["mqttUser"]   = g_cfg.mqttUser;
   d["tz"]         = g_cfg.tz;
   d["ntp"]        = g_cfg.ntpServer;
+  JsonArray men = d["modEn"].to<JsonArray>();
+  for (uint8_t m = 0; m < NUM_MODULES; m++) men.add((bool)(g_cfg.modulesEnabled & (1 << m)));
   d["timeTopic"]  = g_cfg.timeTopic;
   d["restore"]    = g_cfg.restoreOnBoot;
   d["mac"]        = g_macStr;
@@ -188,6 +195,11 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   if (apPass.length() && apPass.length() < 8) return sendErr(r, 400, "AP password must be at least 8 characters");
   int port = param(r, "mqttPort").toInt();
   if (port < 1 || port > 65535) return sendErr(r, 400, "invalid MQTT port");
+
+  uint8_t modEn = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++)
+    if (param(r, ("mod" + String(m + 1)).c_str()) == "1") modEn |= (1 << m);
+  if (!modEn) return sendErr(r, 400, "at least one relay board must be enabled");
 
   String id = param(r, "deviceId");
   g_cfg.deviceId    = sanitizeDeviceId(id.length() ? id : defaultDeviceId());
@@ -222,6 +234,7 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   g_cfg.timeTopic   = param(r, "timeTopic");
   g_cfg.timeTopic.trim();
   g_cfg.restoreOnBoot = param(r, "restore") == "1";
+  g_cfg.modulesEnabled = modEn;
   settingsSave();
   Serial.println("[WEB] configuration saved, rebooting");
   sendJson(r, 200, "{\"ok\":true,\"reboot\":true,\"deviceId\":\"" + g_cfg.deviceId + "\"}");

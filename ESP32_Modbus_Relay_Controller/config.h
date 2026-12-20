@@ -37,6 +37,7 @@
 static_assert(NUM_RELAYS >= 1 && NUM_RELAYS <= 32, "relay masks are 32-bit: at most 4 boards x 8 relays");
 // Mask with one bit per relay. Written as a right shift because 1UL << 32 is undefined behaviour.
 #define ALL_RELAYS_MASK      (0xFFFFFFFFUL >> (32 - NUM_RELAYS))
+#define ALL_MODULES_MASK     ((uint8_t)((1U << NUM_MODULES) - 1))   // bit m = board at Modbus ID m+1
 #define MODBUS_BROADCAST_ID  0x00   // These boards answer on address 0 regardless of their ID
                                     // (used for "read address" and "set address")
 

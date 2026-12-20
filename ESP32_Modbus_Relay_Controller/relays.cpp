@@ -33,6 +33,7 @@ static volatile uint32_t s_desired   = 0;     // what the relays SHOULD be (pers
                                               // when an offline module comes back)
 static volatile uint8_t  s_online    = 0;     // bit m = module m answered last transaction
 static volatile bool     s_restoring = false;
+static volatile uint8_t  s_enabled   = ALL_MODULES_MASK;   // bit m = board m is connected
 
 static portMUX_TYPE s_toolMux = portMUX_INITIALIZER_UNLOCKED;
 static char         s_toolMsg[256] = "Idle";
@@ -133,8 +134,14 @@ static bool readModule(uint8_t m, uint8_t& bits, uint8_t retries = MODBUS_RETRIE
 // ---------------------------------------------------------------------------------------------
 // Higher-level operations
 // ---------------------------------------------------------------------------------------------
+static inline bool chEnabled(uint8_t ch) { return s_enabled & (1 << (ch / RELAYS_PER_MODULE)); }
+
 static void doSet(uint8_t ch, bool on, RelaySource src) {
   if (ch >= NUM_RELAYS) return;
+  if (!chEnabled(ch)) {
+    Serial.printf("[MB] relay %u ignored: board ID %u is disabled\n", ch + 1, ch / RELAYS_PER_MODULE + 1);
+    return;
+  }
   if (writeCoil(ch, on)) {
     applyBit(ch, on);
     emit(ch, on, src);           // confirmed by the board -> publish feedback
@@ -142,6 +149,11 @@ static void doSet(uint8_t ch, bool on, RelaySource src) {
 }
 
 static inline uint32_t moduleChannels(uint8_t m) { return 0xFFUL << (m * RELAYS_PER_MODULE); }
+static uint32_t enabledChannels() {
+  uint32_t c = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++) if (s_enabled & (1 << m)) c |= moduleChannels(m);
+  return c;
+}
 
 // Bring the relays in `care` to the state given by `desired`, with inrush protection.
 //   ON transitions are always done one by one with STAGGER_DELAY_MS between them.
@@ -152,6 +164,8 @@ static inline uint32_t moduleChannels(uint8_t m) { return 0xFFUL << (m * RELAYS_
 //                    are left completely untouched, including their saved state.
 // Relays outside `care`, and relays already in the wanted state, are not touched and cost no delay.
 static void syncChannels(uint32_t care, uint32_t desired, RelaySource src, bool staggerOff, bool rememberOffline) {
+  care &= enabledChannels();   // disabled boards: no bus traffic, saved state left untouched
+  if (!care) return;
   s_restoring = true;
   uint8_t onlyModules = 0;
   for (uint8_t m = 0; m < NUM_MODULES; m++) if (care & moduleChannels(m)) onlyModules |= (1 << m);
@@ -219,7 +233,7 @@ static void syncToMask(uint32_t desired, RelaySource src, uint8_t onlyModules, b
 
 // All ON / All OFF: only the modules that are online right now, one relay every STAGGER_DELAY_MS.
 static void doAll(bool on, RelaySource src) {
-  uint8_t online = s_online;
+  uint8_t online = s_online & s_enabled;
   if (!online) {
     Serial.printf("[MB] All %s ignored: no relay module is online\n", on ? "ON" : "OFF");
     return;
@@ -268,7 +282,7 @@ static void doTool(MbToolOp op, uint8_t newId) {
         if (rc == node.ku8MBSuccess) {
           if (found.length()) found += ", ";
           found += String(id);
-          if (id <= NUM_MODULES) markModule(id - 1, true);
+          if (id <= NUM_MODULES && (s_enabled & (1 << (id - 1)))) markModule(id - 1, true);
         }
       }
       String expected;
@@ -302,10 +316,14 @@ static void modbusTask(void*) {
       continue;   // commands have priority over polling
     }
 
-    // Periodic read-back: one module per tick, spread over the poll interval.
+    // Periodic read-back: one enabled module per tick, spread over the poll interval.
+    uint8_t en = s_enabled, nEn = 0;
+    for (uint8_t k = 0; k < NUM_MODULES; k++) if (en & (1 << k)) nEn++;
+    if (!nEn) continue;
     uint32_t now = millis();
-    if (now - lastPoll < MODBUS_POLL_INTERVAL_MS / NUM_MODULES) continue;
+    if (now - lastPoll < MODBUS_POLL_INTERVAL_MS / nEn) continue;
     lastPoll = now;
+    while (!(en & (1 << pollModule))) pollModule = (pollModule + 1) % NUM_MODULES;
     uint8_t m = pollModule;
     pollModule = (pollModule + 1) % NUM_MODULES;
 
@@ -342,6 +360,17 @@ static void modbusTask(void*) {
 // ---------------------------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------------------------
+void relaysSetEnabledModules(uint8_t mask) {
+  mask &= ALL_MODULES_MASK;
+  s_enabled = mask;
+  s_online &= mask;
+  for (uint8_t m = 0; m < NUM_MODULES; m++)
+    if (!(mask & (1 << m))) Serial.printf("[MB] board ID %u (relays %u-%u) disabled - not polled\n",
+                                          m + 1, m * RELAYS_PER_MODULE + 1, (m + 1) * RELAYS_PER_MODULE);
+}
+bool moduleEnabled(uint8_t m)        { return m < NUM_MODULES && (s_enabled & (1 << m)); }
+bool relayChannelEnabled(uint8_t ch) { return ch < NUM_RELAYS && chEnabled(ch); }
+
 void relaysBegin() {
 #if RS485_DE_RE_PIN >= 0
   pinMode(RS485_DE_RE_PIN, OUTPUT);
@@ -363,16 +392,16 @@ static bool enqueue(const RelayCmd& c) {
 }
 
 bool relayRequest(uint8_t ch, bool on, RelaySource src) {
-  if (ch >= NUM_RELAYS) return false;
+  if (ch >= NUM_RELAYS || !chEnabled(ch)) return false;
   return enqueue({CMD_SET, ch, (uint8_t)on, 0, 0, src});
 }
 bool relayToggle(uint8_t ch, RelaySource src) {
-  if (ch >= NUM_RELAYS) return false;
+  if (ch >= NUM_RELAYS || !chEnabled(ch)) return false;
   return enqueue({CMD_TOGGLE, ch, 0, 0, 0, src});
 }
 bool relayAll(bool on, RelaySource src) { return enqueue({CMD_ALL, 0, (uint8_t)on, 0, 0, src}); }
 bool relayBatch(uint32_t care, uint32_t onMask, RelaySource src) {
-  care &= ALL_RELAYS_MASK;
+  care &= enabledChannels();
   if (!care) return true;
   return enqueue({CMD_BATCH, 0, 0, 0, care, src, onMask & care});
 }
@@ -400,6 +429,6 @@ String modbusToolResult() {
 bool     relayGet(uint8_t ch)        { return ch < NUM_RELAYS && (s_mask & (1UL << ch)); }
 uint32_t relayMask()                 { return s_mask; }
 uint32_t relayDesiredMask()          { return s_desired; }
-bool     moduleOnline(uint8_t m)     { return m < NUM_MODULES && (s_online & (1 << m)); }
+bool     moduleOnline(uint8_t m)     { return m < NUM_MODULES && (s_online & s_enabled & (1 << m)); }
 bool     relaysRestoring()           { return s_restoring; }
 bool     relaysPollEvent(RelayEvent& ev) { return s_evtQ && xQueueReceive(s_evtQ, &ev, 0) == pdTRUE; }
