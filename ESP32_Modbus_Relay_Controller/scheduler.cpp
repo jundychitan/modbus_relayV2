@@ -45,6 +45,11 @@ static void fireMinute(int64_t m) {
     const ScheduleEntry& e = s_entries[i];
     if (!e.enabled || e.hour != t.tm_hour || e.minute != t.tm_min) continue;
     if (!(e.days & (1 << t.tm_wday))) continue;
+    if (!relayChannelEnabled(e.relay)) {
+      Serial.printf("[SCHED] #%u relay %u skipped: its board (ID %u) is disabled in Config\n",
+                    i + 1, e.relay + 1, e.relay / RELAYS_PER_MODULE + 1);
+      continue;
+    }
     uint32_t bit = 1UL << e.relay;
     if ((care & bit) && (bool)(onMask & bit) != (bool)e.action)
       Serial.printf("[SCHED] relay %u has both ON and OFF at %02d:%02d - row #%u (%s) wins\n",

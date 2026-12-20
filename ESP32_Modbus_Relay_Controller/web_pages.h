@@ -147,6 +147,10 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
    <div><label class="f">Restore relay states at power-up (0.5 s stagger)</label>
     <select name="restore"><option value="1">Yes</option><option value="0">No (all OFF)</option></select></div>
   </div>
+  <h2 style="margin-top:18px">Relay boards</h2>
+  <div class="mut">Tick the boards that are connected. Untick one that is not connected: it is never polled (no Modbus timeouts), is hidden from the
+   Dashboard, and its relays ignore commands and schedules. Its saved relay states are kept for when you tick it again.</div>
+  <div class="row" id="modEnBox" style="margin-top:8px"></div>
   <h2 style="margin-top:18px">WiFi</h2>
   <div class="two">
    <div><label class="f">Station SSID — type it, or pick from a scan</label>
@@ -262,6 +266,8 @@ document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{
 
 // ---------- dashboard ----------
 function fmtUp(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m';}
+const modEn=m=>!S.modEn||S.modEn[m]!==false;       // board enabled (connected) in Config
+const relEn=i=>modEn(Math.floor(i/8));
 function render(){
   $('hLoc').textContent=S.location||'(no location set)';
   $('hSub').textContent=`${S.name} · ${S.id} · http://${S.id}.local · MAC ${S.mac} · fw ${S.fw}`;
@@ -270,7 +276,7 @@ function render(){
   c.push(`<span class="chip ${S.ip?'ok':'bad'}">WiFi ${S.ip?esc(S.ip)+' '+S.rssi+' dBm':'not connected'}</span>`);
   if(S.ap)c.push(`<span class="chip">AP ${esc(S.mac)} active</span>`);
   c.push(`<span class="chip ${S.mqtt?'ok':(S.mqttEn?'bad':'')}" title="${esc(S.mqttStatus||'')}">MQTT ${S.mqtt?'connected':(S.mqttEn?'disconnected':'disabled')}</span>`);
-  S.modules.forEach((o,i)=>c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`));
+  S.modules.forEach((o,i)=>{if(modEn(i))c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`);});
   c.push(`<span class="chip">up ${fmtUp(S.uptime)}</span>`);
   $('chips').innerHTML=c.join('');
   $('pwWarn').style.display=S.mustChangePw?'block':'none';
@@ -279,6 +285,7 @@ function render(){
   $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
   let h='';
   for(let m=0;m<S.modules.length;m++){
+    if(!modEn(m))continue;
     h+=`<div class="card"><h2>Board ${m+1} (Modbus ID ${m+1}) <span class="chip ${S.modules[m]?'ok':'bad'}">${S.modules[m]?'online':'offline'}</span></h2><div class="grid">`;
     for(let c=0;c<8;c++){const i=m*8+c,on=S.relays[i];
       h+=`<button class="relay ${on?'on':''} ${pending[i]?'pend':''}" onclick="toggle(${i})">
@@ -303,7 +310,7 @@ async function allRelays(st){
   if(!boards.length)return alert('No relay board is online - nothing to switch.');
   let n=0;boards.forEach(m=>{for(let c=0;c<8;c++)if(!!S.relays[m*8+c]!==on)n++;});
   if(!n)return alert(`All relays on the online board(s) are already ${on?'ON':'OFF'}.`);
-  const off=S.modules.map((o,m)=>o?'':`ID ${m+1}`).filter(x=>x);
+  const off=S.modules.map((o,m)=>o||!modEn(m)?'':`ID ${m+1}`).filter(x=>x);
   if(!confirm(`Switch ${n} relay(s) ${on?'ON':'OFF'} on board ID ${boards.map(m=>m+1).join(', ')}, one every 0.5 s (about ${Math.ceil((n-1)*0.5)} s)?`
      +(off.length?`\n\nOffline board(s) ${off.join(', ')} will be skipped.`:'')))return;
   try{await api('/api/all',{state:st});setTimeout(refresh,300);}catch(e){alert(e.message);}}
@@ -321,7 +328,7 @@ const fmtDur=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.f
 // Device local time as a Date whose UTC fields are the device's local fields
 function devLocal(){const m=/^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/.exec(S&&S.time||'');return m?new Date(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])):null;}
 function nextRun(s,dl){
-  if(!s.en)return 'disabled';if(!(s.d&127))return 'no days selected';
+  if(!s.en)return 'disabled';if(!(s.d&127))return 'no days selected';if(!relEn(s.r-1))return 'board disabled in Config';
   for(let dd=0;dd<=7;dd++){const c=new Date(Date.UTC(dl.getUTCFullYear(),dl.getUTCMonth(),dl.getUTCDate()+dd,s.h,s.m,0));
     if(c<=dl||!(s.d&(1<<c.getUTCDay())))continue;
     return `${DAYS[c.getUTCDay()]} ${String(s.h).padStart(2,'0')}:${String(s.m).padStart(2,'0')} (in ${fmtDur((c-dl)/1000)})`;}
@@ -343,7 +350,8 @@ function updateSchedInfo(){
 function drawSched(){
   const dis=isAdmin?'':'disabled';
   $('schedBody').innerHTML=sched.map((s,k)=>{
-    let rel='';for(let i=1;i<=S.relays.length;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
+    let rel='';for(let i=1;i<=S.relays.length;i++){if(!relEn(i-1)&&s.r!=i)continue;
+      rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}${relEn(i-1)?'':' (board disabled)'}</option>`;}
     const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="setS(${k},'d',sched[${k}].d^${1<<b})">${d}</label>`).join('');
     const t=String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0');
     return `<tr><td class="c-en"><label><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="setS(${k},'en',this.checked?1:0)"><span class="mlabel">On</span></label></td>
@@ -506,6 +514,8 @@ function tzShow(){const c=$('tzSel').value==='custom';$('tzCustom').style.displa
 async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm');
   for(const k of ['deviceId','deviceName','location','ssid','mqttHost','mqttPort','mqttUser','ntp','timeTopic'])f[k].value=c[k]??'';
   setTz(c.tz||'UTC0');
+  $('modEnBox').innerHTML=(c.modEn||S.modules.map(()=>true)).map((on,m)=>`<label class="chip" style="padding:6px 10px;border-radius:8px">
+    <input type="checkbox" name="mod${m+1}" value="1" ${on?'checked':''}> Board ID ${m+1} &middot; relays ${m*8+1}-${m*8+8}</label>`).join('');
   f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
   f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
   $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
@@ -515,7 +525,9 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   $('mbExpect').textContent=S.modules.map((_,m)=>m+1).join(', ');
   $('namesGrid').innerHTML=S.names.map((n,i)=>`<input name="n${i+1}" maxlength="24" placeholder="Relay ${i+1}" value="${esc(n)}">`).join('');
  }catch(e){msg('cfgMsg',e.message,1);}}
-$('cfgForm').onsubmit=async e=>{e.preventDefault();if(!confirm('Save configuration and reboot?'))return;
+$('cfgForm').onsubmit=async e=>{e.preventDefault();
+  if(!e.target.querySelector('#modEnBox input:checked')){msg('cfgMsg','Tick at least one relay board.',1);return;}
+  if(!confirm('Save configuration and reboot?'))return;
   const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
   try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`);}catch(err){msg('cfgMsg',err.message,1);}};
 $('namesForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/names',Object.fromEntries(new FormData(e.target)));msg('namesMsg','Saved');refresh();}catch(err){msg('namesMsg',err.message,1);}};
