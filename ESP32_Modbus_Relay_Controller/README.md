@@ -119,6 +119,8 @@ Changes that happen outside this controller are therefore published too, with so
 * Passwords are stored as salted SHA-256 hashes.
 * After 5 failed logins, logins are blocked for 30 s.
 * The last admin cannot be deleted or demoted.
+* **Password changes** happen on the Account tab: current password, then the new one twice (they must match and differ from the current one).
+* **Password resets:** on Users, *Reset password* gives the user a random 10-character temporary password, shown once to the admin, and logs them out everywhere. A new user created by an admin gets the admin's initial password. In both cases the user sees a warning until they change it on Account. Admins can't reset their own password this way; they use Account.
 * The page is served over plain HTTP, so keep the controller on a trusted or segmented network.
 
 ## 8. Persistence and fail-safe
