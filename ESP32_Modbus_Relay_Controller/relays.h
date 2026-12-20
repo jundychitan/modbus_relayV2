@@ -31,7 +31,8 @@ enum class MbToolOp : uint8_t { ReadAddress, SetAddress, Scan };
 
 // Boards marked as not connected (bit m = Modbus ID m+1) are never polled or written, so they cost
 // no timeouts; commands for their relays are ignored and their saved state is left as it is.
-// Call before relaysBegin().
+// Before relaysBegin() it applies at once; afterwards the Modbus task applies it, and boards that
+// were just enabled get their saved relay states re-applied (staggered).
 void  relaysSetEnabledModules(uint8_t mask);
 bool  moduleEnabled(uint8_t module);
 bool  relayChannelEnabled(uint8_t ch);                  // relay's board is enabled

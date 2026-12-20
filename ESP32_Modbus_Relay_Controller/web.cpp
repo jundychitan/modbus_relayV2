@@ -18,7 +18,8 @@
  *  Admin only
  *    POST /api/schedules        data=<JSON array>
  *    GET  /api/config           POST /api/config  (saves + reboots)
- *    POST /api/names            n1..n24
+ *    POST /api/names            n1..n32 (only the relays sent are changed)
+ *    POST /api/boards           mod1..mod4=1 for connected boards (applied at once, no reboot)
  *    POST /api/wifi/scan        start a scan of nearby WiFi networks
  *    GET  /api/wifi/scan        {"state":"scanning|done|failed|idle","networks":[{ssid,rssi,ch,open}]}
  *    GET  /api/modbus           POST /api/modbus  op=read|set|scan, id=1..247
@@ -196,11 +197,6 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   int port = param(r, "mqttPort").toInt();
   if (port < 1 || port > 65535) return sendErr(r, 400, "invalid MQTT port");
 
-  uint8_t modEn = 0;
-  for (uint8_t m = 0; m < NUM_MODULES; m++)
-    if (param(r, ("mod" + String(m + 1)).c_str()) == "1") modEn |= (1 << m);
-  if (!modEn) return sendErr(r, 400, "at least one relay board must be enabled");
-
   String id = param(r, "deviceId");
   g_cfg.deviceId    = sanitizeDeviceId(id.length() ? id : defaultDeviceId());
   g_cfg.deviceName  = param(r, "deviceName");
@@ -234,17 +230,32 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   g_cfg.timeTopic   = param(r, "timeTopic");
   g_cfg.timeTopic.trim();
   g_cfg.restoreOnBoot = param(r, "restore") == "1";
-  g_cfg.modulesEnabled = modEn;
   settingsSave();
   Serial.println("[WEB] configuration saved, rebooting");
   sendJson(r, 200, "{\"ok\":true,\"reboot\":true,\"deviceId\":\"" + g_cfg.deviceId + "\"}");
   scheduleReboot(1500);
 }
 
+// Relay boards connected/not connected. Applied at once (no reboot): disabled boards stop being
+// polled; boards that were just enabled get their saved relay states re-applied.
+static void handleBoards(AsyncWebServerRequest* r) {
+  if (!requireRole(r, Role::Admin)) return;
+  uint8_t modEn = 0;
+  for (uint8_t m = 0; m < NUM_MODULES; m++)
+    if (param(r, ("mod" + String(m + 1)).c_str()) == "1") modEn |= (1 << m);
+  if (!modEn) return sendErr(r, 400, "at least one relay board must be enabled");
+  g_cfg.modulesEnabled = modEn;
+  settingsSave();
+  relaysSetEnabledModules(modEn);
+  sendOk(r);
+}
+
 static void handleNames(AsyncWebServerRequest* r) {
   if (!requireRole(r, Role::Admin)) return;
   for (int i = 0; i < NUM_RELAYS; i++) {
     String key = "n" + String(i + 1);
+    // Only relays the page sent: names of relays on disabled boards are not sent and stay as saved.
+    if (!r->hasParam(key, true) && !r->hasParam(key, false)) continue;
     String v = param(r, key.c_str());
     v.trim();
     // keep at most 24 characters (not bytes), never cutting a UTF-8 character in half
@@ -364,6 +375,7 @@ void webBegin() {
   server.on("/api/config", HTTP_GET,  handleGetConfig);
   server.on("/api/config", HTTP_POST, handlePostConfig);
   server.on("/api/names",  HTTP_POST, handleNames);
+  server.on("/api/boards", HTTP_POST, handleBoards);
 
   server.on("/api/wifi/scan", HTTP_GET, [](AsyncWebServerRequest* r) {
     if (!requireRole(r, Role::Admin)) return;

@@ -14,7 +14,7 @@
 static HardwareSerial RS485(RS485_UART_NUM);
 static ModbusMaster   node;
 
-enum CmdType : uint8_t { CMD_SET, CMD_TOGGLE, CMD_ALL, CMD_RESTORE, CMD_TOOL, CMD_BATCH };
+enum CmdType : uint8_t { CMD_SET, CMD_TOGGLE, CMD_ALL, CMD_RESTORE, CMD_TOOL, CMD_BATCH, CMD_ENABLE };
 
 struct RelayCmd {
   CmdType     type;
@@ -294,6 +294,21 @@ static void doTool(MbToolOp op, uint8_t newId) {
   }
 }
 
+// Change which boards are enabled (modbus task only, so s_online/s_enabled have one writer).
+static void applyEnabled(uint8_t mask) {
+  mask &= ALL_MODULES_MASK;
+  uint8_t added = mask & ~s_enabled;
+  s_enabled = mask;
+  s_online &= mask;
+  for (uint8_t m = 0; m < NUM_MODULES; m++)
+    if (!(mask & (1 << m))) Serial.printf("[MB] board ID %u (relays %u-%u) disabled - not polled\n",
+                                          m + 1, m * RELAYS_PER_MODULE + 1, (m + 1) * RELAYS_PER_MODULE);
+  if (added) {
+    Serial.printf("[MB] boards enabled (mask 0x%02X) -> re-applying their saved relay states\n", added);
+    syncToMask(s_desired, RelaySource::Restore, added, false, true);
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Modbus task
 // ---------------------------------------------------------------------------------------------
@@ -312,6 +327,7 @@ static void modbusTask(void*) {
         case CMD_RESTORE: syncToMask(cmd.mask, RelaySource::Restore, 0xFF, false, true); break;
         case CMD_TOOL:    doTool((MbToolOp)cmd.val, cmd.arg); break;
         case CMD_BATCH:   syncChannels(cmd.mask, cmd.mask2, cmd.src, true, true); break;
+        case CMD_ENABLE:  applyEnabled(cmd.val); break;
       }
       continue;   // commands have priority over polling
     }
@@ -360,13 +376,18 @@ static void modbusTask(void*) {
 // ---------------------------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------------------------
+static bool enqueue(const RelayCmd& c);
 void relaysSetEnabledModules(uint8_t mask) {
   mask &= ALL_MODULES_MASK;
-  s_enabled = mask;
-  s_online &= mask;
-  for (uint8_t m = 0; m < NUM_MODULES; m++)
-    if (!(mask & (1 << m))) Serial.printf("[MB] board ID %u (relays %u-%u) disabled - not polled\n",
-                                          m + 1, m * RELAYS_PER_MODULE + 1, (m + 1) * RELAYS_PER_MODULE);
+  if (!s_cmdQ) {                       // before relaysBegin(): nothing to re-apply yet
+    s_enabled = mask;
+    s_online &= mask;
+    for (uint8_t m = 0; m < NUM_MODULES; m++)
+      if (!(mask & (1 << m))) Serial.printf("[MB] board ID %u (relays %u-%u) disabled - not polled\n",
+                                            m + 1, m * RELAYS_PER_MODULE + 1, (m + 1) * RELAYS_PER_MODULE);
+    return;
+  }
+  enqueue({CMD_ENABLE, 0, mask, 0, 0, RelaySource::Web});
 }
 bool moduleEnabled(uint8_t m)        { return m < NUM_MODULES && (s_enabled & (1 << m)); }
 bool relayChannelEnabled(uint8_t ch) { return ch < NUM_RELAYS && chEnabled(ch); }
