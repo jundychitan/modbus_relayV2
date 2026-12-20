@@ -12,6 +12,9 @@ static PubSubClient s_mqtt(s_net);
 static uint32_t     s_lastAttempt   = 0;
 static uint32_t     s_lastHeartbeat = 0;
 static String       s_cmndPrefix;   // "cmnd/<id>/"
+static volatile int  s_lastState    = 0;      // PubSubClient state() after the last failed attempt
+static volatile bool s_attempted    = false;  // at least one attempt since boot
+static volatile bool s_dnsFailed    = false;  // last attempt could not resolve the host name
 
 static String topic(const char* kind, const String& leaf) {
   return String(kind) + "/" + g_cfg.deviceId + "/" + leaf;
@@ -103,6 +106,14 @@ static void tryConnect() {
   // Client ID = device ID + MAC tail: unique on the broker even if two units share a Device ID.
   String clientId = g_cfg.deviceId + "-" + g_macStr.substring(8);
   String lwt = topic("tele", "LWT");
+  s_attempted = true;
+  // Resolve names first so a DNS failure is reported as such (PubSubClient only says "-2").
+  IPAddress ip;
+  s_dnsFailed = !ip.fromString(g_cfg.mqttHost) && !WiFi.hostByName(g_cfg.mqttHost.c_str(), ip);
+  if (s_dnsFailed) {
+    Serial.printf("[MQTT] cannot resolve broker host '%s'\n", g_cfg.mqttHost.c_str());
+    return;
+  }
   bool ok;
   if (g_cfg.mqttUser.length())
     ok = s_mqtt.connect(clientId.c_str(), g_cfg.mqttUser.c_str(), g_cfg.mqttPass.c_str(),
@@ -110,6 +121,7 @@ static void tryConnect() {
   else
     ok = s_mqtt.connect(clientId.c_str(), lwt.c_str(), 1, true, "Offline");
   if (!ok) {
+    s_lastState = s_mqtt.state();
     Serial.printf("[MQTT] connect to %s:%u failed, state=%d\n", g_cfg.mqttHost.c_str(), g_cfg.mqttPort, s_mqtt.state());
     return;
   }
@@ -147,6 +159,35 @@ void mqttLoop() {
 }
 
 bool mqttConnected() { return s_mqtt.connected(); }
+
+String mqttStatusText() {
+  const String hp = g_cfg.mqttHost + ":" + String(g_cfg.mqttPort);
+  if (!g_cfg.mqttEnabled)       return "disabled - set Enabled to Yes";
+  if (g_cfg.mqttHost.isEmpty()) return "no broker host set";
+  if (!networkStaConnected())   return "waiting for WiFi - the device is not connected to your network";
+  if (s_mqtt.connected())       return "connected to " + hp;
+  String h = g_cfg.mqttHost; h.toLowerCase();
+  if (h == "localhost" || h.startsWith("127."))
+    return "'" + g_cfg.mqttHost + "' means this ESP32 itself - enter the broker computer's LAN IP address instead";
+  if (h == networkStaIp())
+    return g_cfg.mqttHost + " is this ESP32's own address - enter the broker computer's LAN IP address instead";
+  if (!s_attempted)             return "connecting to " + hp + "...";
+  if (s_dnsFailed)              return "cannot find host '" + g_cfg.mqttHost + "' - check the name or use the broker's IP address";
+  String why;
+  switch (s_lastState) {
+    case -4: why = "the broker did not answer in time"; break;
+    case -3: case -1: why = "the connection was dropped"; break;
+    case -2: why = "cannot reach it - wrong IP/port, the broker only listens on localhost "
+                   "(Mosquitto 2: add 'listener 1883 0.0.0.0'), or a firewall blocks the port"; break;
+    case 1:  why = "the broker does not support MQTT 3.1.1"; break;
+    case 2:  why = "the broker rejected the client ID"; break;
+    case 3:  why = "the broker is unavailable"; break;
+    case 4:  why = "wrong username or password"; break;
+    case 5:  why = "not authorized - check the user and the broker's ACL"; break;
+    default: why = "error " + String(s_lastState); break;
+  }
+  return "not connected to " + hp + ": " + why + " (retrying every " + String(MQTT_RECONNECT_MS / 1000) + " s)";
+}
 
 void mqttPublishRelay(const RelayEvent& ev) {
   if (!s_mqtt.connected()) return;   // states are republished (retained) on reconnect

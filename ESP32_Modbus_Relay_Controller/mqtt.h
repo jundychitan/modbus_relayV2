@@ -23,4 +23,7 @@
 void mqttBegin();
 void mqttLoop();
 bool mqttConnected();
+// Plain-language connection status for the web UI, e.g. "connected to 192.168.1.50:1883" or
+// "cannot reach 192.168.1.50:1883 - ...". Safe to call from the web server task.
+String mqttStatusText();
 void mqttPublishRelay(const RelayEvent& ev);

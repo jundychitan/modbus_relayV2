@@ -109,6 +109,7 @@ static void handleState(AsyncWebServerRequest* r) {
   d["ap"]        = networkApActive();
   d["mqtt"]      = mqttConnected();
   d["mqttEn"]    = g_cfg.mqttEnabled;
+  d["mqttStatus"]= mqttStatusText();
   d["restoring"] = relaysRestoring();
   d["user"]      = s.user;
   d["role"]      = s.role == Role::Admin ? "admin" : "user";
@@ -197,7 +198,20 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   if (apPass.length()) g_cfg.apPass = apPass;
   g_cfg.apAutoOff   = param(r, "apAutoOff") == "1";
   g_cfg.mqttEnabled = param(r, "mqttEn") == "1";
-  g_cfg.mqttHost    = param(r, "mqttHost");
+  // Broker host: accept "mqtt://host:1883/", "tcp://host" or "host:port" and keep just the host.
+  String host = param(r, "mqttHost");
+  host.trim();
+  int sch = host.indexOf("://");
+  if (sch >= 0) host = host.substring(sch + 3);
+  int slash = host.indexOf('/');
+  if (slash >= 0) host = host.substring(0, slash);
+  int colon = host.lastIndexOf(':');
+  if (colon > 0 && host.indexOf(':') == colon) {             // one colon = host:port (not IPv6)
+    int p = host.substring(colon + 1).toInt();
+    if (p >= 1 && p <= 65535) port = p;
+    host = host.substring(0, colon);
+  }
+  g_cfg.mqttHost    = host;
   g_cfg.mqttPort    = port;
   g_cfg.mqttUser    = param(r, "mqttUser");
   if (param(r, "mqttPass").length()) g_cfg.mqttPass = param(r, "mqttPass");
