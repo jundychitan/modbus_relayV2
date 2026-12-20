@@ -27,10 +27,14 @@ void   authBegin();                                        // load users; create
 String authLogin(const String& user, const String& pass, const String& clientIp);
 void   authLogout(const String& token);
 SessionInfo authCheck(const String& token);                // refreshes expiry
-bool   authUsingDefaultPassword();
+bool   authUsingDefaultPassword();                         // any account must change its password
+bool   authMustChangePassword(const String& user);         // this account (default/temporary/admin-set)
 
 // User admin (caller must already be Admin, except authChangeOwnPassword)
 String authUsersJson();
-bool   authUpsertUser(const String& user, const String& pass, Role role, String& err);  // pass "" = keep
+// New user: pass required. Existing user: role change only (pass must be empty; use authResetPassword).
+bool   authUpsertUser(const String& user, const String& pass, Role role, String& err);
+// Admin reset: sets a random temporary password (returned once in tempPass) that the user must change.
+bool   authResetPassword(const String& user, const String& requester, String& tempPass, String& err);
 bool   authDeleteUser(const String& user, const String& requester, String& err);
 bool   authChangeOwnPassword(const String& user, const String& oldPass, const String& newPass, String& err);

@@ -10,7 +10,7 @@ struct UserRec {
   uint8_t hash[32];
   uint8_t role;      // Role
   uint8_t used;      // slot in use
-  uint8_t isDefault; // still using the factory default password
+  uint8_t isDefault; // must change password: factory default, temporary reset, or set by an admin
   uint8_t _pad;
 };
 
@@ -173,6 +173,29 @@ bool authUsingDefaultPassword() {
   return false;
 }
 
+bool authMustChangePassword(const String& user) {
+  Guard g;
+  int idx = findUser(user);
+  return idx >= 0 && s_users[idx].isDefault;
+}
+
+bool authResetPassword(const String& user, const String& requester, String& tempPass, String& err) {
+  if (user == requester) { err = "use the Account tab to change your own password"; return false; }
+  Guard g;
+  int idx = findUser(user);
+  if (idx < 0) { err = "no such user"; return false; }
+  // 10 random characters; look-alikes (0/O, 1/l/I, 5/S, 8/B) left out so it can be read out or copied by hand.
+  static const char AL[] = "abcdefghjkmnpqrstuvwxyzACDEFGHJKLMNPQRTUVWXY2345679";
+  tempPass = "";
+  for (int i = 0; i < 10; i++) tempPass += AL[esp_random() % (sizeof(AL) - 1)];
+  setPassword(s_users[idx], tempPass);
+  s_users[idx].isDefault = 1;         // user is asked to change it after logging in
+  dropSessionsOf(s_users[idx].name);  // log out everywhere with the old password
+  saveUsers();
+  Serial.printf("[AUTH] temporary password issued for '%s' by '%s'\n", user.c_str(), requester.c_str());
+  return true;
+}
+
 String authUsersJson() {
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
@@ -195,6 +218,10 @@ bool authUpsertUser(const String& user, const String& pass, Role role, String& e
   if (role != Role::Admin && role != Role::User) { err = "invalid role"; return false; }
   Guard g;
   int idx = findUser(user);
+  if (idx >= 0 && pass.length()) {
+    err = "user exists - use Reset for a new password (only the role can be changed here)";
+    return false;
+  }
   if (idx < 0) {
     if (pass.isEmpty()) { err = "password required for new user"; return false; }
     for (int i = 0; i < MAX_USERS; i++) if (!s_users[i].used) { idx = i; break; }
@@ -207,9 +234,9 @@ bool authUpsertUser(const String& user, const String& pass, Role role, String& e
     return false;
   }
   s_users[idx].role = (uint8_t)role;
-  if (pass.length()) {               // admin password reset
-    setPassword(s_users[idx], pass);
-    s_users[idx].isDefault = 0;
+  if (pass.length()) {               // new user: initial password chosen by the admin,
+    setPassword(s_users[idx], pass);  // so the user is asked to change it after logging in
+    s_users[idx].isDefault = 1;
   }
   dropSessionsOf(s_users[idx].name); // force re-login with new role/password
   saveUsers();
@@ -236,6 +263,7 @@ bool authChangeOwnPassword(const String& user, const String& oldPass, const Stri
   uint8_t h[32];
   hashPassword(s_users[idx].salt, oldPass, h);
   if (!ctEqual(h, s_users[idx].hash, 32)) { err = "current password is wrong"; return false; }
+  if (newPass == oldPass) { err = "the new password must be different from the current one"; return false; }
   setPassword(s_users[idx], newPass);
   s_users[idx].isDefault = 0;
   saveUsers();

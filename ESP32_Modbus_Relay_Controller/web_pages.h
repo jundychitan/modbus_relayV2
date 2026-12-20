@@ -35,7 +35,7 @@ header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 2
 .loc{font-size:26px;font-weight:700;letter-spacing:.3px}
 .sub{color:var(--mut);font-size:13px;margin-top:2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mut)}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
 .chip.ok{color:#4ade80;border-color:#166534}.chip.bad{color:#f87171;border-color:#7f1d1d}
 nav{display:flex;gap:4px;padding:0 20px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
 nav a{padding:11px 14px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
@@ -61,6 +61,26 @@ input.w{width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 @media(max-width:640px){.two{grid-template-columns:1fr}}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 th{color:var(--mut);font-weight:500}.days label{font-size:12px;margin-right:4px;white-space:nowrap}
+.temp{font-family:monospace;font-size:20px;letter-spacing:1px;background:var(--bg);border:1px solid var(--line);
+border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6px 0}
+.mlabel{display:none}
+/* Schedules on phones: each row becomes a card - controls, then days, then next run */
+@media(max-width:700px){
+ #schedTbl thead{display:none}
+ #schedTbl,#schedTbl tbody{display:block}
+ #schedTbl tr{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px;margin-top:10px;
+  border:1px solid var(--line);border-radius:10px}
+ #schedTbl td{border:0;padding:0}
+ #schedTbl td.c-rel{flex:1 1 120px;min-width:0}
+ #schedTbl td.c-rel select{width:100%}
+ #schedTbl td.c-del{margin-left:auto}
+ #schedTbl td.c-days{order:6;flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px}
+ #schedTbl td.c-days label{margin:0;padding:5px 8px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+ #schedTbl td.c-next{order:7;flex-basis:100%}
+ #schedTbl td.c-next::before{content:'Next run: '}
+ #schedTbl .mlabel{display:inline;margin-left:4px;font-size:13px}
+ #schedTbl td[colspan]{flex-basis:100%}
+}
 .mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}
 pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;font-size:13px}
 .net{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;margin-top:4px;
@@ -80,7 +100,7 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
  <a data-t="cfg" class="adm">Config</a><a data-t="users" class="adm">Users</a><a data-t="acct">Account</a>
 </nav>
 <main>
-<div class="banner" id="pwWarn" style="display:none">&#9888; The default admin password is still in use. Change it on the Account tab.</div>
+<div class="banner" id="pwWarn" style="display:none">&#9888; You are using a default or temporary password. Change it on the <a href="#" style="color:#fff" onclick="document.querySelector('nav a[data-t=acct]').click();return false">Account tab</a>.</div>
 
 <!-- DASHBOARD -->
 <section id="dash" class="act">
@@ -101,7 +121,7 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
    Changes apply as soon as you click Save (no restart). Example: ON 07:00 + OFF 19:00 Mon-Fri = two rows.
    Rows with the same time are switched one relay every 0.5 s (ON and OFF), in relay order.</div>
   <div class="banner" id="schedDirty" style="display:none;margin:10px 0 0">Unsaved changes - click <b>Save</b> or they won't run.</div>
-  <table><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
+  <table id="schedTbl"><thead><tr><th>On</th><th>Relay</th><th>Time</th><th>Action</th><th>Days</th><th>Next run</th><th></th></tr></thead>
   <tbody id="schedBody"></tbody></table><div class="msg" id="schedMsg"></div></div>
 </section>
 
@@ -169,20 +189,25 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 <!-- USERS (admin) -->
 <section id="users">
  <div class="card"><h2>Users</h2>
-  <table><thead><tr><th>User</th><th>Role</th><th>Reset password</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
-  <div class="msg" id="usersMsg"></div></div>
+  <table><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
+  <div class="msg" id="usersMsg"></div><div id="tempBox"></div>
+  <div class="mut" style="margin-top:6px"><b>Reset</b> gives the user a random temporary password, shown once here.
+   They are asked to change it on their Account tab after logging in. To change your own password, use Account.</div></div>
  <form class="card" id="addUser"><h2>Add / update user <button class="b">Save</button></h2>
   <div class="row"><input name="user" placeholder="username" required>
   <input name="pass" type="password" placeholder="password (min 6)">
   <select name="role"><option value="user">User (control only)</option><option value="admin">Admin (full)</option></select></div>
-  <div class="mut" style="margin-top:6px">Existing username: updates role, and resets the password if one is entered.</div></form>
+  <div class="mut" style="margin-top:6px">New user: enter a username, an initial password and a role; they are asked to change the password after logging in.
+   Existing user: leave the password empty to change only the role.</div></form>
 </section>
 
 <!-- ACCOUNT -->
 <section id="acct">
  <form class="card" id="pwForm"><h2>Change my password <button class="b">Change</button></h2>
-  <div class="row"><input name="old" type="password" placeholder="current password" required>
-  <input name="new" type="password" placeholder="new password (min 6)" required></div><div class="msg" id="pwMsg"></div></form>
+  <div class="row"><input name="old" type="password" placeholder="current password" autocomplete="current-password" required>
+  <input name="new" type="password" placeholder="new password (min 6)" autocomplete="new-password" minlength="6" required>
+  <input name="confirm" type="password" placeholder="new password again" autocomplete="new-password" required></div>
+  <div class="msg" id="pwMsg"></div></form>
  <div class="card"><h2>Session</h2><div class="row"><span class="mut" id="whoami"></span>
   <button class="b sec" onclick="syncTime(true)">Sync device time from this browser</button>
   <button class="b bad" onclick="logout()">Log out</button></div><div class="msg" id="timeMsg"></div></div>
@@ -226,7 +251,7 @@ function render(){
   S.modules.forEach((o,i)=>c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`));
   c.push(`<span class="chip">up ${fmtUp(S.uptime)}</span>`);
   $('chips').innerHTML=c.join('');
-  $('pwWarn').style.display=S.defaultPw&&isAdmin?'block':'none';
+  $('pwWarn').style.display=S.mustChangePw?'block':'none';
   $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
   let h='';
   for(let m=0;m<S.modules.length;m++){
@@ -296,12 +321,12 @@ function drawSched(){
     let rel='';for(let i=1;i<=S.relays.length;i++)rel+=`<option value="${i}" ${s.r==i?'selected':''}>${i}${S&&S.names[i-1]?' - '+esc(S.names[i-1]):''}</option>`;
     const days=DAYS.map((d,b)=>`<label><input type="checkbox" ${dis} ${s.d&(1<<b)?'checked':''} onchange="setS(${k},'d',sched[${k}].d^${1<<b})">${d}</label>`).join('');
     const t=String(s.h).padStart(2,'0')+':'+String(s.m).padStart(2,'0');
-    return `<tr><td><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="setS(${k},'en',this.checked?1:0)"></td>
-      <td><select ${dis} onchange="setS(${k},'r',+this.value)">${rel}</select></td>
-      <td><input type="time" ${dis} value="${t}" onchange="setT(${k},this.value)" oninput="setT(${k},this.value)"></td>
-      <td><select ${dis} onchange="setS(${k},'a',+this.value)"><option value="1" ${s.a?'selected':''}>ON</option><option value="0" ${s.a?'':'selected'}>OFF</option></select></td>
-      <td class="days">${days}</td><td class="mut" id="nx${k}"></td>
-      <td>${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);schedDirty=true;drawSched()">&times;</button>`:''}</td></tr>`;
+    return `<tr><td class="c-en"><label><input type="checkbox" ${dis} ${s.en?'checked':''} onchange="setS(${k},'en',this.checked?1:0)"><span class="mlabel">On</span></label></td>
+      <td class="c-rel"><select ${dis} onchange="setS(${k},'r',+this.value)">${rel}</select></td>
+      <td class="c-time"><input type="time" ${dis} value="${t}" onchange="setT(${k},this.value)" oninput="setT(${k},this.value)"></td>
+      <td class="c-act"><select ${dis} onchange="setS(${k},'a',+this.value)"><option value="1" ${s.a?'selected':''}>ON</option><option value="0" ${s.a?'':'selected'}>OFF</option></select></td>
+      <td class="days c-days">${days}</td><td class="mut c-next" id="nx${k}"></td>
+      <td class="c-del">${isAdmin?`<button class="b bad" onclick="sched.splice(${k},1);schedDirty=true;drawSched()">&times;</button>`:''}</td></tr>`;
   }).join('')||'<tr><td colspan="7" class="mut">No schedules</td></tr>';
   updateSchedInfo();
 }
@@ -370,16 +395,27 @@ async function sys(what){if(!confirm(what==='reboot'?'Reboot now?':'ERASE ALL SE
 
 // ---------- users ----------
 async function loadUsers(){try{const u=await api('/api/users');
-  $('usersBody').innerHTML=u.map(x=>`<tr><td>${esc(x.user)}${x.default?' <span class="chip bad">default pw</span>':''}</td><td>${x.role}</td>
-   <td><input type="password" placeholder="new password" id="rp_${esc(x.user)}"> <button class="b sec" onclick="resetPw('${esc(x.user)}','${x.role}')">Reset</button></td>
-   <td><button class="b bad" onclick="delUser('${esc(x.user)}')">Delete</button></td></tr>`).join('');}catch(e){msg('usersMsg',e.message,1);}}
-async function resetPw(u,role){const p=$('rp_'+u).value;if(p.length<6)return msg('usersMsg','Password min 6 chars',1);
-  try{await api('/api/users',{user:u,pass:p,role});msg('usersMsg','Password reset for '+u);loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
+  const me=S&&S.user;
+  $('usersBody').innerHTML=u.map(x=>`<tr><td>${esc(x.user)}${x.user===me?' <span class="mut">(you)</span>':''}${x.default?' <span class="chip bad">must change pw</span>':''}</td><td>${x.role}</td>
+   <td style="text-align:right;white-space:nowrap">${x.user===me?'':`<button class="b sec" onclick="resetPw('${esc(x.user)}')">Reset password</button>
+   <button class="b bad" onclick="delUser('${esc(x.user)}')">Delete</button>`}</td></tr>`).join('');}catch(e){msg('usersMsg',e.message,1);}}
+async function resetPw(u){
+  if(!confirm(`Reset the password of ${u}?\n\nThey will be logged out and get a temporary password, which you then give to them.`))return;
+  $('tempBox').innerHTML='';
+  try{const j=await api('/api/users/reset',{user:u});msg('usersMsg','');
+    $('tempBox').innerHTML=`<div class="banner" style="background:#14532d;margin-top:8px">Temporary password for <b>${esc(u)}</b>:<br>
+      <span class="temp">${esc(j.tempPass)}</span><br>Give it to ${esc(u)} now - it is not shown again. They will be asked to change it after logging in.</div>`;
+    loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
 async function delUser(u){if(!confirm('Delete user '+u+'?'))return;try{await api('/api/users/delete',{user:u});loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
 $('addUser').onsubmit=async e=>{e.preventDefault();try{await api('/api/users',Object.fromEntries(new FormData(e.target)));e.target.reset();msg('usersMsg','Saved');loadUsers();}catch(err){msg('usersMsg',err.message,1);}};
 
 // ---------- account ----------
-$('pwForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/password',Object.fromEntries(new FormData(e.target)));e.target.reset();msg('pwMsg','Password changed');refresh();}catch(err){msg('pwMsg',err.message,1);}};
+function pwMatch(){const f=$('pwForm');if(!f.confirm.value)return msg('pwMsg','');
+  f.new.value===f.confirm.value?msg('pwMsg','Passwords match'):msg('pwMsg','The new passwords don\'t match',1);}
+$('pwForm').new.oninput=pwMatch;$('pwForm').confirm.oninput=pwMatch;
+$('pwForm').onsubmit=async e=>{e.preventDefault();const f=e.target;
+  if(f.new.value!==f.confirm.value){msg('pwMsg','The new passwords don\'t match - type them again',1);f.confirm.focus();return;}
+  try{await api('/api/password',Object.fromEntries(new FormData(f)));f.reset();msg('pwMsg','Password changed');refresh();}catch(err){msg('pwMsg',err.message,1);}};
 async function logout(){await fetch('/api/logout',{method:'POST'});location='/login';}
 
 refresh().then(()=>syncTime(false));   // browser clock -> device RTC (applied only if drift > 5 s)

@@ -14,7 +14,7 @@
  *    POST /api/all              state=on|off
  *    POST /api/time             epoch=<unix seconds UTC>   (applied if drift > 5 s)
  *    GET  /api/schedules
- *    POST /api/password         old, new              (own password)
+ *    POST /api/password         old, new, confirm     (own password; confirm must equal new)
  *  Admin only
  *    POST /api/schedules        data=<JSON array>
  *    GET  /api/config           POST /api/config  (saves + reboots)
@@ -22,8 +22,9 @@
  *    POST /api/wifi/scan        start a scan of nearby WiFi networks
  *    GET  /api/wifi/scan        {"state":"scanning|done|failed|idle","networks":[{ssid,rssi,ch,open}]}
  *    GET  /api/modbus           POST /api/modbus  op=read|set|scan, id=1..247
- *    GET  /api/users            POST /api/users   user, pass, role=admin|user
+ *    GET  /api/users            POST /api/users   user, pass, role=admin|user (pass: new users only)
  *    POST /api/users/delete     user
+ *    POST /api/users/reset      user  -> {"tempPass":"..."}  (random, must be changed by the user)
  *    POST /api/reboot           POST /api/factory-reset
  */
 #include "web.h"
@@ -111,6 +112,7 @@ static void handleState(AsyncWebServerRequest* r) {
   d["user"]      = s.user;
   d["role"]      = s.role == Role::Admin ? "admin" : "user";
   d["defaultPw"] = authUsingDefaultPassword();
+  d["mustChangePw"] = authMustChangePassword(s.user);   // this user: default/temporary password
   JsonArray rel = d["relays"].to<JsonArray>();
   JsonArray nam = d["names"].to<JsonArray>();
   for (uint8_t i = 0; i < NUM_RELAYS; i++) { rel.add(relayGet(i) ? 1 : 0); nam.add(g_relayNames[i]); }
@@ -242,6 +244,14 @@ static void handleUsersPost(AsyncWebServerRequest* r) {
   authUpsertUser(param(r, "user"), param(r, "pass"), role, err) ? sendOk(r) : sendErr(r, 400, err);
 }
 
+static void handleUsersReset(AsyncWebServerRequest* r) {
+  SessionInfo s;
+  if (!requireRole(r, Role::Admin, &s)) return;
+  String temp, err;
+  if (!authResetPassword(param(r, "user"), s.user, temp, err)) return sendErr(r, 400, err);
+  sendJson(r, 200, "{\"ok\":true,\"tempPass\":\"" + temp + "\"}");   // alphabet needs no escaping
+}
+
 static void handleUsersDelete(AsyncWebServerRequest* r) {
   SessionInfo s;
   if (!requireRole(r, Role::Admin, &s)) return;
@@ -253,6 +263,8 @@ static void handlePassword(AsyncWebServerRequest* r) {
   SessionInfo s;
   if (!requireRole(r, Role::User, &s)) return;
   String err;
+  if (r->hasParam("confirm", true) && param(r, "confirm") != param(r, "new"))
+    return sendErr(r, 400, "the new passwords don't match");
   authChangeOwnPassword(s.user, param(r, "old"), param(r, "new"), err) ? sendOk(r) : sendErr(r, 400, err);
 }
 
@@ -340,6 +352,7 @@ void webBegin() {
   });
   // Register the more specific path first: "/api/users" would also match "/api/users/delete".
   server.on("/api/users/delete", HTTP_POST, handleUsersDelete);
+  server.on("/api/users/reset",  HTTP_POST, handleUsersReset);
   server.on("/api/users", HTTP_POST, handleUsersPost);
 
   server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) {
