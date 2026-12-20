@@ -99,7 +99,7 @@ Changes that happen outside this controller are therefore published too, with so
 
 ## 6. Time
 
-* The internal RTC is used for schedules. Set the local timezone with a POSIX TZ string in Config.
+* The internal RTC is used for schedules. Pick the local timezone from the list in Config → Time (or choose Custom and type a POSIX TZ string).
 * Sources: MQTT `cmnd/<id>/time`, the web UI (the browser clock is pushed automatically on every dashboard load, or with *Sync time*), and optionally NTP.
 * An external timestamp is only applied when it differs from the RTC by **more than 5 s**.
 * Schedules do not run until the clock has been set once.
@@ -111,6 +111,8 @@ Changes that happen outside this controller are therefore published too, with so
 | Dashboard: toggle relays, All ON/OFF | ✔ | ✔ |
 | View schedules | ✔ | ✔ |
 | Edit schedules | ✔ | ✖ |
+| Download schedules (CSV) | ✔ | ✔ |
+| Upload schedules (CSV) | ✔ | ✖ |
 | Config, relay names, Modbus tools, reboot, factory reset | ✔ | ✖ |
 | User admin (add, delete, reset password, change role) | ✔ | ✖ |
 | Change own password | ✔ | ✔ |
@@ -129,6 +131,16 @@ Changes that happen outside this controller are therefore published too, with so
 * **Staggered power-up:** after a reboot the controller first reads each board. It switches OFF any relay that should be off, then switches ON the relays that should be on **one at a time, 0.5 s apart**. If the ESP reboots while the boards stay powered, relays that are already correct are not touched.
 * *All ON* and *All OFF* (dashboard and MQTT `relay/all`) are staggered the same way, one relay every 0.5 s, and only act on boards that are **online**. Relays already in the target state are skipped without waiting. Offline boards are not touched and keep their saved state, so they don't switch later when they come back.
 * **Schedules:** when several rows fire in the same minute, their relays are switched one at a time, 0.5 s apart, for ON and OFF alike (OFFs first, then ONs, each in relay order). Relays already in the wanted state are skipped without waiting. If a relay's board is offline, its scheduled state is remembered and applied when the board comes back. A row firing on its own switches immediately.
+* **Schedules CSV:** on the Schedules tab, **↓ CSV** downloads the list (it opens in Excel) and **↑ CSV** loads a file in its place. A loaded file only replaces the list on screen: check it, then click **Save**. Format:
+
+  ```
+  enabled,relay,name,time,action,days
+  1,3,Pump,07:00,ON,Mo Tu We Th Fr
+  1,3,Pump,19:00,OFF,Mo Tu We Th Fr
+  0,12,Lights,06:15,ON,Weekends
+  ```
+
+  `enabled` is 1/0 (blank = 1), `relay` is 1-32, `time` is 24-hour `HH:MM` (`7:00 AM` and `19:00:00` also work), `action` is ON/OFF, and `days` is two-letter days separated by spaces, or `Daily`, `Weekdays` or `Weekends`. The `name` column is only there for reading and is ignored when loading. Columns can be in any order if the header row is present; without a header the order above is assumed (or just `relay,time,action,days`). `;` instead of `,` also works. If any row is wrong, nothing is loaded and the bad lines are listed. At most 64 rows.
 * If a board drops offline (for example, its supply is cycled), it is polled every 30 s. When it answers again, its saved state is re-applied with the same stagger.
 * Factory reset: Config → System, or hold the BOOT button (GPIO0) for 10 s.
 
