@@ -289,6 +289,7 @@ static void handleBoards(AsyncWebServerRequest* r) {
   g_cfg.modulesEnabled = modEn;
   settingsSave();
   relaysSetEnabledModules(modEn);
+  mqttNamesChanged();                 // "installed" flags in stat/<id>/names
   sendOk(r);
 }
 
@@ -308,6 +309,7 @@ static void handleNames(AsyncWebServerRequest* r) {
     g_relayNames[i] = v;
   }
   saveRelayNames();
+  mqttNamesChanged();
   sendOk(r);
 }
 
