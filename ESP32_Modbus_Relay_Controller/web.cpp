@@ -114,8 +114,6 @@ static void handleState(AsyncWebServerRequest* r) {
   d["restoring"] = relaysRestoring();
   d["user"]      = s.user;
   d["role"]      = s.role == Role::Admin ? "admin" : "user";
-  d["defaultPw"] = authUsingDefaultPassword();
-  d["mustChangePw"] = authMustChangePassword(s.user);   // this user: default/temporary password
   JsonArray rel = d["relays"].to<JsonArray>();
   JsonArray nam = d["names"].to<JsonArray>();
   for (uint8_t i = 0; i < NUM_RELAYS; i++) { rel.add(relayGet(i) ? 1 : 0); nam.add(g_relayNames[i]); }

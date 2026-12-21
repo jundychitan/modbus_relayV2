@@ -49,7 +49,7 @@ The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition 
    For WiFi, click **Scan** next to the SSID field to list nearby networks (strongest first, 🔒 = password needed) and click one to fill in its name. You can also type the SSID by hand, which is needed for hidden networks.
    While the scan runs (a few seconds), a phone connected to the AP may lose the page briefly; it reconnects by itself.
    **Network:** the device uses **DHCP** by default. To give it a fixed address choose **Static** and fill in IP address, subnet mask, gateway and (optionally) DNS 1/2; DNS 1 left blank uses the gateway. *Copy current settings* fills the fields with what DHCP assigned, so you usually only change the IP. The page and the device both check that the address, mask and gateway fit together. Use an address outside the router's DHCP range (or reserve it in the router). If the unit can't be reached afterwards, connect to its AP within 5 minutes of power-up at `http://192.168.4.1` and switch back to DHCP.
-4. **Change the admin password** on the Account tab. The dashboard keeps showing a warning until you do.
+4. **Change the admin password** on the Account tab (recommended; the UI does not remind you).
 5. Assign the Modbus addresses (next section).
 
 The AP stays up for 5 minutes after boot. After that it is turned off, but only if *AP auto-off* is enabled **and**
@@ -124,7 +124,7 @@ Changes that happen outside this controller are therefore published too, with so
 * After 5 failed logins, logins are blocked for 30 s.
 * The last admin cannot be deleted or demoted.
 * **Password changes** happen on the Account tab: current password, then the new one twice (they must match and differ from the current one).
-* **Password resets:** on Users, *Reset password* gives the user a random 10-character temporary password, shown once to the admin, and logs them out everywhere. A new user created by an admin gets the admin's initial password. In both cases the user sees a warning until they change it on Account. Admins can't reset their own password this way; they use Account.
+* **Password resets:** on Users, *Reset password* gives the user a random 10-character temporary password, shown once to the admin, and logs them out everywhere. A new user created by an admin gets the admin's initial password. Users change their password on Account. Admins can't reset their own password this way; they use Account.
 * The page is served over plain HTTP, so keep the controller on a trusted or segmented network.
 
 ## 8. Persistence and fail-safe

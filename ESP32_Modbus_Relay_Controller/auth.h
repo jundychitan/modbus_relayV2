@@ -27,8 +27,6 @@ void   authBegin();                                        // load users; create
 String authLogin(const String& user, const String& pass, const String& clientIp);
 void   authLogout(const String& token);
 SessionInfo authCheck(const String& token);                // refreshes expiry
-bool   authUsingDefaultPassword();                         // any account must change its password
-bool   authMustChangePassword(const String& user);         // this account (default/temporary/admin-set)
 
 // User admin (caller must already be Admin, except authChangeOwnPassword)
 String authUsersJson();

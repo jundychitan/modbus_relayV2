@@ -10,7 +10,7 @@ struct UserRec {
   uint8_t hash[32];
   uint8_t role;      // Role
   uint8_t used;      // slot in use
-  uint8_t isDefault; // must change password: factory default, temporary reset, or set by an admin
+  uint8_t isDefault; // password set by factory default, a reset or an admin (kept in the stored layout; no longer shown)
   uint8_t _pad;
 };
 
@@ -167,18 +167,6 @@ SessionInfo authCheck(const String& token) {
   return info;
 }
 
-bool authUsingDefaultPassword() {
-  Guard g;
-  for (auto& u : s_users) if (u.used && u.isDefault) return true;
-  return false;
-}
-
-bool authMustChangePassword(const String& user) {
-  Guard g;
-  int idx = findUser(user);
-  return idx >= 0 && s_users[idx].isDefault;
-}
-
 bool authResetPassword(const String& user, const String& requester, String& tempPass, String& err) {
   if (user == requester) { err = "use the Account tab to change your own password"; return false; }
   Guard g;
@@ -189,7 +177,7 @@ bool authResetPassword(const String& user, const String& requester, String& temp
   tempPass = "";
   for (int i = 0; i < 10; i++) tempPass += AL[esp_random() % (sizeof(AL) - 1)];
   setPassword(s_users[idx], tempPass);
-  s_users[idx].isDefault = 1;         // user is asked to change it after logging in
+  s_users[idx].isDefault = 1;         // temporary password
   dropSessionsOf(s_users[idx].name);  // log out everywhere with the old password
   saveUsers();
   Serial.printf("[AUTH] temporary password issued for '%s' by '%s'\n", user.c_str(), requester.c_str());
