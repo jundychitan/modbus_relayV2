@@ -80,9 +80,11 @@ Frames sent (these match the vendor sheet):
 | → device | `cmnd/<id>/relay/all` | `ON` / `OFF`: online boards only, one relay every 0.5 s |
 | → device | `cmnd/<id>/time` | Unix epoch seconds (UTC), or `{"epoch":1766160000}` |
 | → device | `server_data/timeSync` (shared, set in Config → Time) | `{"time": "2026-12-20T16:31:18+08:00"}` — server time broadcast |
-| → device | `cmnd/<id>/state` | anything: republishes all 32 states |
+| → device | `cmnd/<id>/state` | anything: republishes the relay states (installed boards) and `stat/<id>/names` |
+| → device | `cmnd/<id>/names` | anything: republishes `stat/<id>/names` |
 | device → | `stat/<id>/relay/<n>` | `ON` / `OFF`, **retained**, published on every confirmed change |
-| device → | `stat/<id>/event` | `{"relay":5,"state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
+| device → | `stat/<id>/event` | `{"relay":5,"name":"Pump","state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
+| device → | `stat/<id>/names` | **retained**: `{"relays":[{"relay":1,"name":"Hall lights","installed":true},...]}` (all relays; sent on connect and whenever names or installed boards change) |
 | device → | `stat/<id>/time` | `{"result":"updated\|unchanged\|rejected","local":"..."}` |
 | device → | `tele/<id>/heartbeat` | every 10 s: `id, name, location, mac, fw, uptime, rssi, ip, heap, time, epoch, relays (bitmask), modules[], ap` |
 | device → | `tele/<id>/LWT` | `Online` / `Offline` (retained, Last Will) |
