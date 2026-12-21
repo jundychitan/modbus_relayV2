@@ -30,8 +30,17 @@ static void publishAllStates() {
     if (relayChannelEnabled(ch)) publishRelayState(ch, relayGet(ch));   // disabled boards: nothing to report
 }
 
+// Publish a JSON document of any size (beginPublish() is not limited by the MQTT buffer size).
+static void publishJson(const String& t, const JsonDocument& d, bool retained) {
+  String out;
+  serializeJson(d, out);
+  if (s_mqtt.beginPublish(t.c_str(), out.length(), retained)) {
+    s_mqtt.write((const uint8_t*)out.c_str(), out.length());
+    s_mqtt.endPublish();
+  }
+}
+
 // Retained list of all relays with their names, so a server knows what each relay is.
-// Sent with beginPublish() so it isn't limited by the MQTT buffer size.
 static void publishNames() {
   JsonDocument d;
   JsonArray a = d["relays"].to<JsonArray>();
@@ -41,13 +50,7 @@ static void publishNames() {
     o["name"]      = g_relayNames[ch];
     o["installed"] = (bool)(g_cfg.modulesEnabled & (1 << (ch / RELAYS_PER_MODULE)));
   }
-  String out;
-  serializeJson(d, out);
-  String t = topic("stat", "names");
-  if (s_mqtt.beginPublish(t.c_str(), out.length(), true)) {
-    s_mqtt.write((const uint8_t*)out.c_str(), out.length());
-    s_mqtt.endPublish();
-  }
+  publishJson(topic("stat", "names"), d, true);
   s_namesDirty = false;
 }
 
@@ -67,14 +70,14 @@ static void publishHeartbeat() {
   d["time"]     = timeLocalString();
   d["epoch"]    = timeIsValid() ? (uint32_t)time(nullptr) : 0;
   d["relays"]   = relayMask();                      // bit0 = relay 1
+  JsonArray nm = d["names"].to<JsonArray>();        // names[0] = relay 1
+  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) nm.add(g_relayNames[ch]);
   JsonArray mods = d["modules"].to<JsonArray>();
   for (uint8_t m = 0; m < NUM_MODULES; m++) mods.add(moduleOnline(m));
   JsonArray men = d["modEn"].to<JsonArray>();                // false = board disabled in Config
   for (uint8_t m = 0; m < NUM_MODULES; m++) men.add(moduleEnabled(m));
   d["ap"]       = networkApActive();
-  char buf[768];
-  size_t n = serializeJson(d, buf, sizeof(buf));
-  s_mqtt.publish(topic("tele", "heartbeat").c_str(), (const uint8_t*)buf, n, false);
+  publishJson(topic("tele", "heartbeat"), d, false);
 }
 
 static bool parseOnOff(String p, bool& on, bool& toggle) {

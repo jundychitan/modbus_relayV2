@@ -86,7 +86,7 @@ Frames sent (these match the vendor sheet):
 | device → | `stat/<id>/event` | `{"relay":5,"name":"Pump","state":"ON","source":"web\|mqtt\|schedule\|restore\|modbus","time":"..."}` |
 | device → | `stat/<id>/names` | **retained**: `{"relays":[{"relay":1,"name":"Hall lights","installed":true},...]}` (all relays; sent on connect and whenever names or installed boards change) |
 | device → | `stat/<id>/time` | `{"result":"updated\|unchanged\|rejected","local":"..."}` |
-| device → | `tele/<id>/heartbeat` | every 10 s: `id, name, location, mac, fw, uptime, rssi, ip, heap, time, epoch, relays (bitmask), modules[], ap` |
+| device → | `tele/<id>/heartbeat` | every 10 s: `id, name, location, mac, fw, uptime, rssi, ip, heap, time, epoch, relays (bitmask, bit 0 = relay 1), names[] (32 relay names, names[0] = relay 1), modules[], modEn[], ap` |
 | device → | `tele/<id>/LWT` | `Online` / `Offline` (retained, Last Will) |
 
 Example:

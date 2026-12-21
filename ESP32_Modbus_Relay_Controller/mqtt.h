@@ -16,7 +16,8 @@
  *    stat/<id>/names           (retained) {"relays":[{"relay":1,"name":"Hall lights","installed":true},...]}
  *                              on connect and whenever names or the installed boards change
  *    stat/<id>/time            {"result":"updated|unchanged|rejected","local":"..."}
- *    tele/<id>/heartbeat       every 10 s: {"id","name","location","uptime","rssi",...}
+ *    tele/<id>/heartbeat       every 10 s: {"id","name","location","uptime","rssi",...,"relays":<bitmask>,
+ *                              "names":["Hall lights",...] (names[0] = relay 1), ...}
  *    tele/<id>/LWT             Online | Offline (retained, broker sends Offline on loss)
  */
 #pragma once
