@@ -20,6 +20,9 @@ bool   networkStaConnected();
 bool   networkApActive();
 String networkStaIp();
 int    networkRssi();
+// Current station addressing as JSON: {"mode":"dhcp|static","ip","mask","gw","dns1","dns2"}
+// (empty strings while not connected)
+String networkIpJson();
 
 // Nearby-network scan (non-blocking, about 2-6 s)
 void   networkRequestScan();

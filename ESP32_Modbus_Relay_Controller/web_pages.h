@@ -159,6 +159,25 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
    <div><label class="f">Disable AP 5 min after boot (only when STA connected)</label>
     <select name="apAutoOff"><option value="1">Yes</option><option value="0">No, keep AP+STA</option></select></div>
   </div>
+  <h2 style="margin-top:18px">Network</h2>
+  <div class="two">
+   <div style="grid-column:1/-1"><label class="f">Current</label><div id="ipCur" class="mut"></div></div>
+   <div><label class="f">IP addressing</label>
+    <select name="ipMode" onchange="ipShow()"><option value="dhcp">DHCP (automatic)</option><option value="static">Static</option></select></div>
+   <div id="ipCopyBox" style="display:none"><label class="f">&nbsp;</label>
+    <button type="button" class="b sec" onclick="ipCopy()">Copy current settings</button></div>
+  </div>
+  <div class="two" id="ipStatic" style="display:none">
+   <div><label class="f">IP address</label><input class="w" name="ipAddr" placeholder="192.168.1.50" inputmode="decimal"></div>
+   <div><label class="f">Subnet mask</label><input class="w" name="ipMask" placeholder="255.255.255.0" inputmode="decimal"></div>
+   <div><label class="f">Gateway</label><input class="w" name="ipGw" placeholder="192.168.1.1" inputmode="decimal"></div>
+   <div><label class="f">DNS 1 (blank = gateway)</label><input class="w" name="ipDns1" placeholder="192.168.1.1" inputmode="decimal"></div>
+   <div><label class="f">DNS 2 (optional)</label><input class="w" name="ipDns2" placeholder="8.8.8.8" inputmode="decimal"></div>
+   <div class="mut" style="grid-column:1/-1">Pick an address outside your router's DHCP range (or reserve it in the router).
+    After saving, the device reboots and is reachable at the new address. If it can't be reached, connect to its own
+    WiFi (SSID = MAC) at http://192.168.4.1 within 5 minutes of power-up and fix the settings.</div>
+  </div>
+  <div class="msg" id="ipMsg"></div>
   <h2 style="margin-top:18px">MQTT</h2>
   <div class="two">
    <div style="grid-column:1/-1"><label class="f">Status</label><div id="mqStat" class="mut"></div></div>
@@ -441,6 +460,31 @@ function csvUpload(inp){
   rd.onerror=()=>msg('schedMsg','Could not read the file.',1);
   rd.readAsText(file);
 }
+// ---------- network (DHCP / static) ----------
+let ipCurrent={};
+function ipShow(){const f=$('cfgForm'),st=f.ipMode.value==='static';
+  $('ipStatic').style.display=st?'':'none';$('ipCopyBox').style.display=st&&ipCurrent.ip?'':'none';}
+function ipCopy(){const f=$('cfgForm'),k=ipCurrent;f.ipAddr.value=k.ip||'';f.ipMask.value=k.mask||'';f.ipGw.value=k.gw||'';
+  f.ipDns1.value=k.dns1||'';f.ipDns2.value=k.dns2||'';msg('ipMsg','Copied - change the IP address if you want a different one.');}
+const ipNum=v=>{const m=String(v).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if(!m||m.slice(1).some(x=>+x>255))return null;return((+m[1]<<24)>>>0)+(+m[2]<<16)+(+m[3]<<8)+(+m[4]);};
+function ipCheck(){                        // same rules as the device; '' = OK
+  const f=$('cfgForm');if(f.ipMode.value!=='static')return '';
+  const i=ipNum(f.ipAddr.value),m=ipNum(f.ipMask.value),g=ipNum(f.ipGw.value);
+  if(i===null)return 'Static IP: the IP address is not valid (e.g. 192.168.1.50)';
+  if(m===null)return 'Static IP: the subnet mask is not valid (e.g. 255.255.255.0)';
+  if(g===null)return 'Static IP: the gateway is not valid (e.g. 192.168.1.1)';
+  for(const [n,l] of [['ipDns1','DNS 1'],['ipDns2','DNS 2']])if(f[n].value.trim()&&ipNum(f[n].value)===null)return `Static IP: ${l} is not valid`;
+  const inv=(~m)>>>0;
+  if(!m||((inv&(inv+1))>>>0)!==0||inv<3)return 'Static IP: the subnet mask is not valid (e.g. 255.255.255.0)';
+  if(((i&m)>>>0)!==((g&m)>>>0))return 'Static IP: the gateway is not in the same subnet as the IP address';
+  if(((i&inv)>>>0)===0||((i&inv)>>>0)===inv)return 'Static IP: the IP address is the network or broadcast address of the subnet';
+  if(((g&inv)>>>0)===0||((g&inv)>>>0)===inv)return 'Static IP: the gateway is the network or broadcast address of the subnet';
+  if(i===g)return 'Static IP: the IP address and the gateway must be different';
+  const a=i>>>24;if(a===0||a===127||a>=224)return 'Static IP: the IP address is not usable';
+  return '';
+}
+
 // ---------- relay boards + names ----------
 const NOT_INST='Not Installed';           // shown for relays on boards that are not installed
 // Rebuild the names grid. keep=true keeps unsaved edits in boxes that stay editable.
@@ -537,6 +581,13 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   setTz(c.tz||'UTC0');
   $('modEnBox').innerHTML=(c.modEn||S.modules.map(()=>true)).map((on,m)=>`<label class="chip" style="padding:6px 10px;border-radius:8px">
     <input type="checkbox" name="mod${m+1}" value="1" ${on?'checked':''}> Board ID ${m+1} &middot; relays ${m*8+1}-${m*8+8}</label>`).join('');
+  f.ipMode.value=c.ipMode||'dhcp';
+  for(const k of ['ipAddr','ipMask','ipGw','ipDns1','ipDns2'])f[k].value=c[k]??'';
+  if(!f.ipMask.value)f.ipMask.value='255.255.255.0';
+  ipCurrent=c.ipCur||{};const k=ipCurrent;
+  $('ipCur').textContent=k.ip?`${k.mode==='static'?'Static':'DHCP'}: IP ${k.ip} · mask ${k.mask} · gateway ${k.gw}`
+    +(k.dns1?` · DNS ${k.dns1}${k.dns2?', '+k.dns2:''}`:''):'Not connected to WiFi';
+  ipShow();
   f.restore.value=c.restore?'1':'0';f.apAutoOff.value=c.apAutoOff?'1':'0';f.mqttEn.value=c.mqttEn?'1':'0';
   f.wifiPass.value='';f.mqttPass.value='';f.apPass.value='';
   $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
@@ -547,9 +598,10 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   drawNames(false);
  }catch(e){msg('cfgMsg',e.message,1);}}
 $('cfgForm').onsubmit=async e=>{e.preventDefault();
+  const ipErr=ipCheck();if(ipErr){msg('ipMsg',ipErr,1);msg('cfgMsg',ipErr,1);return;}msg('ipMsg','');
   if(!confirm('Save configuration and reboot?'))return;
   const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
-  try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`);}catch(err){msg('cfgMsg',err.message,1);}};
+  try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`+(fd.get('ipMode')==='static'?` or http://${fd.get('ipAddr').trim()}`:''));}catch(err){msg('cfgMsg',err.message,1);}};
 $('namesForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/names',Object.fromEntries(new FormData(e.target)));msg('namesMsg','Saved');refresh();}catch(err){msg('namesMsg',err.message,1);}};
 
 // ---------- WiFi scan ----------

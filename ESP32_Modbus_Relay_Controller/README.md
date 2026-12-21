@@ -48,6 +48,7 @@ The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition 
 3. Open **Config** and set the WiFi network, MQTT broker, Device ID, Location and timezone. Click *Save & reboot*.
    For WiFi, click **Scan** next to the SSID field to list nearby networks (strongest first, 🔒 = password needed) and click one to fill in its name. You can also type the SSID by hand, which is needed for hidden networks.
    While the scan runs (a few seconds), a phone connected to the AP may lose the page briefly; it reconnects by itself.
+   **Network:** the device uses **DHCP** by default. To give it a fixed address choose **Static** and fill in IP address, subnet mask, gateway and (optionally) DNS 1/2; DNS 1 left blank uses the gateway. *Copy current settings* fills the fields with what DHCP assigned, so you usually only change the IP. The page and the device both check that the address, mask and gateway fit together. Use an address outside the router's DHCP range (or reserve it in the router). If the unit can't be reached afterwards, connect to its AP within 5 minutes of power-up at `http://192.168.4.1` and switch back to DHCP.
 4. **Change the admin password** on the Account tab. The dashboard keeps showing a warning until you do.
 5. Assign the Modbus addresses (next section).
 
