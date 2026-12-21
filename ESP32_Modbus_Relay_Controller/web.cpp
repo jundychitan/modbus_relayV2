@@ -162,6 +162,26 @@ static void handleTime(AsyncWebServerRequest* r) {
            (res > 0 ? "updated" : res == 0 ? "unchanged" : "rejected") + "\",\"time\":\"" + timeLocalString() + "\"}");
 }
 
+// Validate static IP settings. Returns "" if fine, else a message for the user.
+static uint32_t ipU32(const IPAddress& a) { return ((uint32_t)a[0] << 24) | (a[1] << 16) | (a[2] << 8) | a[3]; }
+static String checkStaticIp(const String& sIp, const String& sMask, const String& sGw,
+                            const String& sD1, const String& sD2) {
+  IPAddress ip, mask, gw, d;
+  if (!ip.fromString(sIp))     return "IP address is not valid (e.g. 192.168.1.50)";
+  if (!mask.fromString(sMask)) return "subnet mask is not valid (e.g. 255.255.255.0)";
+  if (!gw.fromString(sGw))     return "gateway is not valid (e.g. 192.168.1.1)";
+  if (sD1.length() && !d.fromString(sD1)) return "DNS 1 is not valid";
+  if (sD2.length() && !d.fromString(sD2)) return "DNS 2 is not valid";
+  uint32_t i = ipU32(ip), m = ipU32(mask), g = ipU32(gw), inv = ~m;
+  if (m == 0 || (inv & (inv + 1)) != 0 || inv < 3) return "subnet mask is not valid (e.g. 255.255.255.0)";
+  if ((i & m) != (g & m)) return "the gateway is not in the same subnet as the IP address";
+  if ((i & inv) == 0 || (i & inv) == inv) return "the IP address is the network or broadcast address of the subnet";
+  if ((g & inv) == 0 || (g & inv) == inv) return "the gateway is the network or broadcast address of the subnet";
+  if (i == g) return "the IP address and the gateway must be different";
+  if ((i >> 24) == 0 || (i >> 24) == 127 || (i >> 24) >= 224) return "the IP address is not usable";
+  return "";
+}
+
 static void handleGetConfig(AsyncWebServerRequest* r) {
   if (!requireRole(r, Role::Admin)) return;
   JsonDocument d;
@@ -170,6 +190,17 @@ static void handleGetConfig(AsyncWebServerRequest* r) {
   d["location"]   = g_cfg.location;
   d["ssid"]       = g_cfg.wifiSsid;
   d["apAutoOff"]  = g_cfg.apAutoOff;
+  d["ipMode"]     = g_cfg.staticIp ? "static" : "dhcp";
+  d["ipAddr"]     = g_cfg.ipAddr;
+  d["ipMask"]     = g_cfg.ipMask;
+  d["ipGw"]       = g_cfg.ipGateway;
+  d["ipDns1"]     = g_cfg.ipDns1;
+  d["ipDns2"]     = g_cfg.ipDns2;
+  {
+    JsonDocument cur;
+    deserializeJson(cur, networkIpJson());
+    d["ipCur"] = cur;                                   // what the station is using right now
+  }
   d["mqttEn"]     = g_cfg.mqttEnabled;
   d["mqttHost"]   = g_cfg.mqttHost;
   d["mqttPort"]   = g_cfg.mqttPort;
@@ -197,6 +228,15 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   int port = param(r, "mqttPort").toInt();
   if (port < 1 || port > 65535) return sendErr(r, 400, "invalid MQTT port");
 
+  bool staticIp = param(r, "ipMode") == "static";
+  String ipA = param(r, "ipAddr"), ipM = param(r, "ipMask"), ipG = param(r, "ipGw"),
+         ipD1 = param(r, "ipDns1"), ipD2 = param(r, "ipDns2");
+  ipA.trim(); ipM.trim(); ipG.trim(); ipD1.trim(); ipD2.trim();
+  if (staticIp) {
+    String e = checkStaticIp(ipA, ipM, ipG, ipD1, ipD2);
+    if (e.length()) return sendErr(r, 400, "Static IP: " + e);
+  }
+
   String id = param(r, "deviceId");
   g_cfg.deviceId    = sanitizeDeviceId(id.length() ? id : defaultDeviceId());
   g_cfg.deviceName  = param(r, "deviceName");
@@ -206,6 +246,10 @@ static void handlePostConfig(AsyncWebServerRequest* r) {
   if (param(r, "clearWifiPass") == "1") g_cfg.wifiPass = "";
   if (apPass.length()) g_cfg.apPass = apPass;
   g_cfg.apAutoOff   = param(r, "apAutoOff") == "1";
+  g_cfg.staticIp    = staticIp;
+  if (staticIp) {                        // switching to DHCP keeps the last static values
+    g_cfg.ipAddr = ipA; g_cfg.ipMask = ipM; g_cfg.ipGateway = ipG; g_cfg.ipDns1 = ipD1; g_cfg.ipDns2 = ipD2;
+  }
   g_cfg.mqttEnabled = param(r, "mqttEn") == "1";
   // Broker host: accept "mqtt://host:1883/", "tcp://host" or "host:port" and keep just the host.
   String host = param(r, "mqttHost");

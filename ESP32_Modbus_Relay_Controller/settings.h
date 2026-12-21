@@ -22,6 +22,10 @@ struct DeviceSettings {
   String wifiSsid;
   String wifiPass;
 
+  // Station IP addressing (default DHCP)
+  bool   staticIp;      // false = DHCP
+  String ipAddr, ipMask, ipGateway, ipDns1, ipDns2;   // dotted quads; DNS optional
+
   // Access point
   String apPass;        // >= 8 chars
   bool   apAutoOff;     // true = disable AP 5 min after boot (only if STA is connected)

@@ -48,6 +48,12 @@ void settingsLoad() {
   g_cfg.wifiSsid     = p.getString("ssid", "");
   g_cfg.wifiPass     = p.getString("wpass", "");
   g_cfg.apPass       = p.getString("apPass", AP_DEFAULT_PASSWORD);
+  g_cfg.staticIp     = p.getBool("ipSt", false);          // DHCP unless set to static
+  g_cfg.ipAddr       = p.getString("ipAd", "");
+  g_cfg.ipMask       = p.getString("ipMk", "255.255.255.0");
+  g_cfg.ipGateway    = p.getString("ipGw", "");
+  g_cfg.ipDns1       = p.getString("ipD1", "");
+  g_cfg.ipDns2       = p.getString("ipD2", "");
   g_cfg.apAutoOff    = p.getBool("apOff", true);
   g_cfg.mqttEnabled  = p.getBool("mqEn", false);
   g_cfg.mqttHost     = p.getString("mqHost", "");
@@ -73,6 +79,12 @@ void settingsSave() {
   p.putString("ssid",    g_cfg.wifiSsid);
   p.putString("wpass",   g_cfg.wifiPass);
   p.putString("apPass",  g_cfg.apPass);
+  p.putBool  ("ipSt",    g_cfg.staticIp);
+  p.putString("ipAd",    g_cfg.ipAddr);
+  p.putString("ipMk",    g_cfg.ipMask);
+  p.putString("ipGw",    g_cfg.ipGateway);
+  p.putString("ipD1",    g_cfg.ipDns1);
+  p.putString("ipD2",    g_cfg.ipDns2);
   p.putBool  ("apOff",   g_cfg.apAutoOff);
   p.putBool  ("mqEn",    g_cfg.mqttEnabled);
   p.putString("mqHost",  g_cfg.mqttHost);

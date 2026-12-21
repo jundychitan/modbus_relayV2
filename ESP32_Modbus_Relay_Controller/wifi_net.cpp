@@ -145,6 +145,23 @@ String networkScanJson() {
   return String("{\"state\":\"") + st + "\",\"age\":" + age + ",\"networks\":" + nets + "}";
 }
 
+// Static IP (if configured) must be set before every WiFi.begin(); DHCP needs nothing.
+static void applyIpConfig() {
+  if (!g_cfg.staticIp) return;
+  IPAddress ip, mask, gw, d1, d2;
+  if (!ip.fromString(g_cfg.ipAddr) || !mask.fromString(g_cfg.ipMask) || !gw.fromString(g_cfg.ipGateway)) {
+    Serial.println("[WIFI] static IP settings incomplete - using DHCP");
+    return;
+  }
+  if (!d1.fromString(g_cfg.ipDns1)) d1 = gw;              // DNS defaults to the gateway
+  if (!d2.fromString(g_cfg.ipDns2)) d2 = IPAddress(0, 0, 0, 0);
+  if (WiFi.config(ip, gw, mask, d1, d2))
+    Serial.printf("[WIFI] static IP %s mask %s gw %s dns %s\n", g_cfg.ipAddr.c_str(), g_cfg.ipMask.c_str(),
+                  g_cfg.ipGateway.c_str(), d1.toString().c_str());
+  else
+    Serial.println("[WIFI] WiFi.config() failed - using DHCP");
+}
+
 void networkBegin() {
   s_scanLock = xSemaphoreCreateMutex();
   WiFi.persistent(false);              // we store credentials ourselves in NVS
@@ -153,6 +170,7 @@ void networkBegin() {
   WiFi.setSleep(false);                // lower latency for web/MQTT
   startAp();
   if (g_cfg.wifiSsid.length()) {
+    applyIpConfig();
     WiFi.begin(g_cfg.wifiSsid.c_str(), g_cfg.wifiPass.c_str());
     s_lastStaTry = millis();
     Serial.printf("[WIFI] connecting to '%s'...\n", g_cfg.wifiSsid.c_str());
@@ -167,7 +185,9 @@ void networkLoop() {
   bool connected = WiFi.status() == WL_CONNECTED;
 
   if (connected && !s_wasConnected) {
-    Serial.printf("[WIFI] STA connected, IP %s RSSI %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    Serial.printf("[WIFI] STA connected (%s), IP %s mask %s gw %s RSSI %d\n", g_cfg.staticIp ? "static" : "DHCP",
+                  WiFi.localIP().toString().c_str(), WiFi.subnetMask().toString().c_str(),
+                  WiFi.gatewayIP().toString().c_str(), WiFi.RSSI());
     startMdns();                        // re-announce on the new interface
   } else if (!connected && s_wasConnected) {
     Serial.println("[WIFI] STA connection lost");
@@ -182,6 +202,7 @@ void networkLoop() {
   if (!scanning && !connected && g_cfg.wifiSsid.length() && now - s_lastStaTry > STA_RETRY_INTERVAL_MS) {
     s_lastStaTry = now;
     WiFi.disconnect(false, false);
+    applyIpConfig();
     WiFi.begin(g_cfg.wifiSsid.c_str(), g_cfg.wifiPass.c_str());
   }
 
@@ -196,3 +217,11 @@ bool   networkStaConnected() { return WiFi.status() == WL_CONNECTED; }
 bool   networkApActive()     { return s_apActive; }
 String networkStaIp()        { return networkStaConnected() ? WiFi.localIP().toString() : String(""); }
 int    networkRssi()         { return networkStaConnected() ? WiFi.RSSI() : 0; }
+
+String networkIpJson() {
+  bool c = networkStaConnected();
+  auto q = [&](IPAddress a) { return c && a != IPAddress(0, 0, 0, 0) ? a.toString() : String(""); };
+  return String("{\"mode\":\"") + (g_cfg.staticIp ? "static" : "dhcp") + "\",\"ip\":\"" + q(WiFi.localIP()) +
+         "\",\"mask\":\"" + q(WiFi.subnetMask()) + "\",\"gw\":\"" + q(WiFi.gatewayIP()) +
+         "\",\"dns1\":\"" + q(WiFi.dnsIP(0)) + "\",\"dns2\":\"" + q(WiFi.dnsIP(1)) + "\"}";
+}
