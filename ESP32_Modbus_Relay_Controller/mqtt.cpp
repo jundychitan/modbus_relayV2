@@ -12,7 +12,6 @@ static PubSubClient s_mqtt(s_net);
 static uint32_t     s_lastAttempt   = 0;
 static uint32_t     s_lastHeartbeat = 0;
 static String       s_cmndPrefix;   // "cmnd/<id>/"
-static volatile bool s_namesDirty   = false;  // stat/<id>/names needs republishing
 static volatile int  s_lastState    = 0;      // PubSubClient state() after the last failed attempt
 static volatile bool s_attempted    = false;  // at least one attempt since boot
 static volatile bool s_dnsFailed    = false;  // last attempt could not resolve the host name
@@ -39,22 +38,6 @@ static void publishJson(const String& t, const JsonDocument& d, bool retained) {
     s_mqtt.endPublish();
   }
 }
-
-// Retained list of all relays with their names, so a server knows what each relay is.
-static void publishNames() {
-  JsonDocument d;
-  JsonArray a = d["relays"].to<JsonArray>();
-  for (uint8_t ch = 0; ch < NUM_RELAYS; ch++) {
-    JsonObject o = a.add<JsonObject>();
-    o["relay"]     = ch + 1;
-    o["name"]      = g_relayNames[ch];
-    o["installed"] = (bool)(g_cfg.modulesEnabled & (1 << (ch / RELAYS_PER_MODULE)));
-  }
-  publishJson(topic("stat", "names"), d, true);
-  s_namesDirty = false;
-}
-
-void mqttNamesChanged() { s_namesDirty = true; }
 
 static void publishHeartbeat() {
   JsonDocument d;
@@ -160,9 +143,6 @@ static void onMessage(char* topicC, uint8_t* payload, unsigned int len) {
     s_mqtt.publish(topic("stat", "time").c_str(), resp.c_str());
   } else if (leaf == "state") {
     publishAllStates();
-    publishNames();
-  } else if (leaf == "names") {
-    publishNames();
   }
 }
 
@@ -198,7 +178,9 @@ static void tryConnect() {
     Serial.printf("[MQTT] listening for server time on %s\n", g_cfg.timeTopic.c_str());
   }
   publishAllStates();      // bring retained states up to date after an outage
-  publishNames();
+  // Relay names are in the heartbeat. Clear the retained stat/<id>/names that older firmware
+  // published (an empty retained message deletes it on the broker).
+  s_mqtt.publish(topic("stat", "names").c_str(), "", true);
   publishHeartbeat();
   s_lastHeartbeat = millis();
 }
@@ -222,7 +204,6 @@ void mqttLoop() {
     return;
   }
   s_mqtt.loop();
-  if (s_namesDirty) publishNames();
   if (now - s_lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
     s_lastHeartbeat = now;
     publishHeartbeat();
