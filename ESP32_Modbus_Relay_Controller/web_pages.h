@@ -112,7 +112,6 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 </nav>
 <main>
 <div class="banner" id="mqWarn" style="display:none;background:#7f1d1d"></div>
-<div class="banner" id="pwWarn" style="display:none">&#9888; You are using a default or temporary password. Change it on the <a href="#" style="color:#fff" onclick="document.querySelector('nav a[data-t=acct]').click();return false">Account tab</a>.</div>
 
 <!-- DASHBOARD -->
 <section id="dash" class="act">
@@ -229,12 +228,12 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <table id="usersTbl"><thead><tr><th>User</th><th>Role</th><th></th></tr></thead><tbody id="usersBody"></tbody></table>
   <div class="msg" id="usersMsg"></div><div id="tempBox"></div>
   <div class="mut" style="margin-top:6px"><b>Reset</b> gives the user a random temporary password, shown once here.
-   They are asked to change it on their Account tab after logging in. To change your own password, use Account.</div></div>
+   They can change it on their Account tab. To change your own password, use Account.</div></div>
  <form class="card" id="addUser"><h2>Add / update user <button class="b">Save</button></h2>
   <div class="row"><input name="user" placeholder="username" required>
   <input name="pass" type="password" placeholder="password (min 6)">
   <select name="role"><option value="user">User (control only)</option><option value="admin">Admin (full)</option></select></div>
-  <div class="mut" style="margin-top:6px">New user: enter a username, an initial password and a role; they are asked to change the password after logging in.
+  <div class="mut" style="margin-top:6px">New user: enter a username, an initial password and a role; they can change the password on their Account tab.
    Existing user: leave the password empty to change only the role.</div></form>
 </section>
 
@@ -290,7 +289,6 @@ function render(){
   S.modules.forEach((o,i)=>{if(modEn(i))c.push(`<span class="chip ${o?'ok':'bad'}">Board ID ${i+1} ${o?'online':'offline'}</span>`);});
   c.push(`<span class="chip">up ${fmtUp(S.uptime)}</span>`);
   $('chips').innerHTML=c.join('');
-  $('pwWarn').style.display=S.mustChangePw?'block':'none';
   const mq=$('mqStat');if(mq){mq.textContent=S.mqttStatus||'';mq.style.color=S.mqtt?'#4ade80':(S.mqttEn?'#f87171':'');}
   const mw=$('mqWarn');if(mw){mw.style.display=S.mqttEn&&!S.mqtt&&!/^connecting/.test(S.mqttStatus||'')?'block':'none';mw.textContent='\u26A0 MQTT: '+(S.mqttStatus||'not connected')+'. Check Config → MQTT.';}
   $('restoreMsg').textContent=S.restoring?'Restoring / switching relays sequentially (0.5 s per relay)...':'';
@@ -635,7 +633,7 @@ async function sys(what){if(!confirm(what==='reboot'?'Reboot now?':'ERASE ALL SE
 // ---------- users ----------
 async function loadUsers(){try{const u=await api('/api/users');
   const me=S&&S.user;
-  $('usersBody').innerHTML=u.map(x=>`<tr><td class="u-name">${esc(x.user)}${x.user===me?' <span class="mut">(you)</span>':''}${x.default?' <span class="chip bad">must change pw</span>':''}</td><td class="u-role"><span class="mlabel">Role: </span>${x.role}</td>
+  $('usersBody').innerHTML=u.map(x=>`<tr><td class="u-name">${esc(x.user)}${x.user===me?' <span class="mut">(you)</span>':''}</td><td class="u-role"><span class="mlabel">Role: </span>${x.role}</td>
    <td class="u-act">${x.user===me?'':`<button class="b sec" onclick="resetPw('${esc(x.user)}')">Reset password</button>
    <button class="b bad" onclick="delUser('${esc(x.user)}')">Delete</button>`}</td></tr>`).join('');}catch(e){msg('usersMsg',e.message,1);}}
 async function resetPw(u){
@@ -643,7 +641,7 @@ async function resetPw(u){
   $('tempBox').innerHTML='';
   try{const j=await api('/api/users/reset',{user:u});msg('usersMsg','');
     $('tempBox').innerHTML=`<div class="banner" style="background:#14532d;margin-top:8px">Temporary password for <b>${esc(u)}</b>:<br>
-      <span class="temp">${esc(j.tempPass)}</span><br>Give it to ${esc(u)} now - it is not shown again. They will be asked to change it after logging in.</div>`;
+      <span class="temp">${esc(j.tempPass)}</span><br>Give it to ${esc(u)} now - it is not shown again. They can change it on their Account tab.</div>`;
     loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
 async function delUser(u){if(!confirm('Delete user '+u+'?'))return;try{await api('/api/users/delete',{user:u});loadUsers();}catch(e){msg('usersMsg',e.message,1);}}
 $('addUser').onsubmit=async e=>{e.preventDefault();try{await api('/api/users',Object.fromEntries(new FormData(e.target)));e.target.reset();msg('usersMsg','Saved');loadUsers();}catch(err){msg('usersMsg',err.message,1);}};
