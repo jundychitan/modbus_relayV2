@@ -92,7 +92,7 @@ border-radius:8px;padding:6px 12px;user-select:all;display:inline-block;margin:6
  #usersTbl td.u-act{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
  #usersTbl td.u-act:empty{display:none}
 }
-.mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}
+.mut{color:var(--mut);font-size:13px}.msg{min-height:20px;margin-top:8px;font-size:14px}.msg:empty{display:none}
 pre{background:var(--bg);padding:10px;border-radius:8px;white-space:pre-wrap;font-size:13px}
 .net{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;margin-top:4px;
 border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--txt);cursor:pointer;font-size:14px;text-align:left}
@@ -200,28 +200,17 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
  </form>
 
  <form class="card" id="boardsForm"><h2>Relay boards <button class="b">Save boards</button></h2>
-  <div class="mut">Tick the boards that are connected. A board that is not ticked is never polled (no Modbus timeouts), is hidden
-   from the Dashboard, and its relays ignore commands and schedules. Its saved relay states and names are kept for when you tick it again.
-   Applies at once, no reboot.</div>
-  <div class="row" id="modEnBox" style="margin-top:8px"></div><div class="msg" id="boardsMsg"></div></form>
+  <div class="row" id="modEnBox"></div><div class="msg" id="boardsMsg"></div></form>
 
  <form class="card" id="namesForm"><h2 id="namesHead">Relay names <span class="row">
   <button type="button" class="b sec" onclick="namesCsvDownload()" title="Save the names below as a CSV file">&#8595; CSV</button>
   <button type="button" class="b sec" onclick="$('namesFile').click()" title="Load names from a CSV file">&#8593; CSV</button>
   <button class="b">Save names</button></span></h2>
   <input type="file" id="namesFile" accept=".csv,text/csv,text/plain" style="display:none" onchange="namesCsvUpload(this)">
-  <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div>
-  <div class="mut" style="margin-top:6px"><b>CSV:</b> &#8595; saves all names as <code>relay,name</code> (opens in Excel).
-   &#8593; fills in the names from a file - only the relays listed in it change - then click <b>Save names</b>.
-   Example: <code>1,Hall lights</code>. Max 24 characters per name; a blank name clears it.
-   Relays on boards that are not installed can't be renamed.</div></form>
+  <div class="grid" id="namesGrid"></div><div class="msg" id="namesMsg"></div></form>
 
  <div class="card"><h2>Modbus address assignment</h2>
-  <div class="mut">All boards ship with the same address, so they conflict on a shared bus. Assign addresses one board at a time:<br>
-  1. Connect <b>only one</b> relay board to the RS485 bus.&nbsp; 2. Click <i>Read address</i> to confirm it answers.&nbsp;
-  3. Click <i>Set ID</i> (<span id="mbMap">1 for relays 1-8, 2 for 9-16, ...</span>).&nbsp; 4. Label it, disconnect, repeat for the next board.<br>
-  When all boards are connected, <i>Scan</i> should report IDs <span id="mbExpect">1, 2, ...</span>. (Set-address uses broadcast address 0x00: every connected board obeys it!)</div>
-  <div class="row" style="margin-top:12px">
+  <div class="row">
    <button class="b sec" onclick="mb('read')">Read address</button>
    <span id="mbIds" class="row"></span>
    <input id="mbCustom" type="number" min="1" max="247" style="width:80px" placeholder="ID"><button class="b sec" onclick="mbSet(+mbCustom.value)">Set</button>
@@ -593,8 +582,6 @@ async function loadCfg(){try{const c=await api('/api/config');const f=$('cfgForm
   $('defId').textContent='Default: '+c.defaultId;$('wpSet').textContent=c.wifiPassSet?'(set)':'(not set)';$('mpSet').textContent=c.mqttPassSet?'(set)':'(not set)';
   const nb=S.modules.length;
   $('mbIds').innerHTML=S.modules.map((_,m)=>`<button class="b" onclick="mbSet(${m+1})">Set ID ${m+1}</button>`).join('');
-  $('mbMap').textContent=S.modules.map((_,m)=>`${m+1} for relays ${m*8+1}-${m*8+8}`).join(', ');
-  $('mbExpect').textContent=S.modules.map((_,m)=>m+1).join(', ');
   drawNames(false);
  }catch(e){msg('cfgMsg',e.message,1);}}
 $('cfgForm').onsubmit=async e=>{e.preventDefault();
