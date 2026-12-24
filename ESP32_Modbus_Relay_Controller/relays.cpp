@@ -398,6 +398,9 @@ void relaysBegin() {
   digitalWrite(RS485_DE_RE_PIN, LOW);   // receive mode
 #endif
   RS485.begin(MODBUS_BAUD, MODBUS_CONFIG, RS485_RX_PIN, RS485_TX_PIN);
+  Serial.printf("[MB] RS485 on %s: UART%d RX=GPIO%d TX=GPIO%d DE/RE=%s%d, %d baud 8N1\n",
+                ESP.getChipModel(), RS485_UART_NUM, RS485_RX_PIN, RS485_TX_PIN,
+                RS485_DE_RE_PIN >= 0 ? "GPIO" : "none ", RS485_DE_RE_PIN, MODBUS_BAUD);
   node.preTransmission(preTx);
   node.postTransmission(postTx);
 

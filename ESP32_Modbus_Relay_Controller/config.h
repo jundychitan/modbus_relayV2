@@ -15,15 +15,36 @@
 #define FW_VERSION  "1.0.0"
 
 // ---------------------------------------------------------------------------------------------
-// RS485 / Modbus RTU wiring (ESP32-S3 Mini / ESP32-S3 "D" style boards)
-//   Any free GPIOs work on the S3 thanks to the GPIO matrix. Avoid GPIO 0/3/45/46 (strapping),
-//   GPIO 19/20 (native USB) and 26-37 (flash/PSRAM on many modules).
+// RS485 / Modbus RTU wiring. The pins depend on the chip selected in Arduino IDE (Tools > Board):
+//
+//   ESP32-S3 (Mini / "D" / USB-OTG boards)     RX = GPIO18  TX = GPIO17  DE/RE = GPIO21
+//     Any free GPIO works on the S3. Avoid 0/3/45/46 (strapping), 19/20 (native USB),
+//     26-37 (flash/PSRAM on many modules).
+//
+//   ESP32 ("ESP32 Dev Module", DevKitC, WROOM-32)  RX = GPIO16 (RX2)  TX = GPIO17 (TX2)  DE/RE = GPIO21
+//     Uses the pins printed RX2/TX2 on most ESP32 dev boards. Avoid 6-11 (flash), 0/2/5/12/15
+//     (strapping) and 34-39 (input only). On WROVER modules GPIO16/17 belong to the PSRAM:
+//     use e.g. RX = 25, TX = 26 there.
+//
+// The pins in use are printed on the Serial Monitor at boot ("[MB] RS485 ...").
 // ---------------------------------------------------------------------------------------------
-#define RS485_RX_PIN        18      // MAX485 RO  -> ESP RX
-#define RS485_TX_PIN        17      // MAX485 DI  <- ESP TX
-#define RS485_DE_RE_PIN     21      // MAX485 DE+RE tied together. Set to -1 for auto-direction
-                                    // transceivers (e.g. many "TTL to RS485" boards with no DE pin)
-#define RS485_UART_NUM      1       // HardwareSerial(1)
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  #define RS485_RX_PIN      18      // MAX485 RO  -> ESP RX
+  #define RS485_TX_PIN      17      // MAX485 DI  <- ESP TX
+  #define RS485_DE_RE_PIN   21      // MAX485 DE+RE tied together; -1 for auto-direction adapters
+  #define RS485_UART_NUM    1       // HardwareSerial(1)
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+  #define RS485_RX_PIN      16      // RX2 on the board  <- MAX485 RO
+  #define RS485_TX_PIN      17      // TX2 on the board  -> MAX485 DI
+  #define RS485_DE_RE_PIN   21      // D21 -> MAX485 DE+RE tied together; -1 for auto-direction adapters
+  #define RS485_UART_NUM    2       // HardwareSerial(2) = the RX2/TX2 port
+#else
+  // Other chips (C3, S2, C6...): pick free GPIOs and check them against the board's pinout.
+  #define RS485_RX_PIN      4
+  #define RS485_TX_PIN      5
+  #define RS485_DE_RE_PIN   6
+  #define RS485_UART_NUM    1
+#endif
 #define MODBUS_BAUD         9600    // Relay boards ship at 9600 8N1
 #define MODBUS_CONFIG       SERIAL_8N1
 
