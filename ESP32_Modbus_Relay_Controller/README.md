@@ -16,7 +16,15 @@ GPIO21      ──────► DE + RE (tied)               A ─── A ─
                     A / B  ──────────────────────┘   (120 Ω termination at the far end)
 ```
 
-* Change the pins in `config.h` (`RS485_RX_PIN`, `RS485_TX_PIN`, `RS485_DE_RE_PIN`).
+The pins depend on the board selected in Arduino IDE:
+
+| Board (Tools → Board) | TX → DI | RX ← RO | DE + RE |
+|---|---|---|---|
+| ESP32-S3 (Mini, "D", USB-OTG boards) | GPIO17 | GPIO18 | GPIO21 |
+| **ESP32 Dev Module** (DevKitC, WROOM-32) | GPIO17 (**TX2**) | GPIO16 (**RX2**) | GPIO21 (D21) |
+
+* At boot the Serial Monitor shows the pins in use, e.g. `[MB] RS485 on ESP32-D0WD-V3: UART2 RX=GPIO16 TX=GPIO17 DE/RE=GPIO21, 9600 baud 8N1`.
+* Change the pins in `config.h` (`RS485_RX_PIN`, `RS485_TX_PIN`, `RS485_DE_RE_PIN`, per chip). On ESP32 **WROVER** modules GPIO16/17 are used by the PSRAM; use other pins, e.g. RX = 25, TX = 26.
 * With an **auto-direction** RS485 board (one that has no DE/RE pin), set `RS485_DE_RE_PIN` to `-1`.
 * Many MAX485 modules are 5 V parts. Use a 3.3 V-tolerant transceiver (MAX3485 or SP3485), or level-shift the RO line.
 * Join the RS485 GND / reference of all boards together.
