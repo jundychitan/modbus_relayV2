@@ -5,6 +5,7 @@
 
 static const char LOGIN_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" href="/logo.png">
 <title>Relay Controller - Login</title>
 <style>
 body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0;
@@ -14,8 +15,9 @@ h1{font-size:20px;margin:0 0 20px}label{display:block;font-size:13px;color:#94a3
 input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:15px}
 button{margin-top:20px;width:100%;padding:11px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
 #err{color:#f87171;font-size:13px;min-height:18px;margin-top:12px}
+.logo{display:block;margin:0 auto 18px;background:#fff;border-radius:10px;padding:10px 14px;width:132px;height:auto}
 </style></head><body>
-<form id="f"><h1>&#9889; Relay Controller</h1>
+<form id="f"><img class="logo" src="/logo.png" alt="DEC"><h1>Relay Controller</h1>
 <label>Username</label><input name="user" autocomplete="username" required autofocus>
 <label>Password</label><input name="pass" type="password" autocomplete="current-password" required>
 <button>Sign in</button><div id="err"></div></form>
@@ -27,11 +29,15 @@ document.getElementById('f').onsubmit=async e=>{e.preventDefault();
 
 static const char APP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" href="/logo.png">
 <title>Relay Controller</title>
 <style>
 :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--mut:#94a3b8;--txt:#e2e8f0;--on:#16a34a;--acc:#2563eb;--warn:#b45309;--bad:#dc2626}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
-header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 20px}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 20px;display:flex;align-items:center;gap:16px}
+.hinfo{flex:1;min-width:0}
+.hlogo{flex:none;height:64px;width:auto;background:#fff;border-radius:10px;padding:6px 8px}
+@media(max-width:560px){.hlogo{height:46px;padding:4px 6px}header{gap:12px}}
 .loc{font-size:26px;font-weight:700;letter-spacing:.3px}
 .sub{color:var(--mut);font-size:13px;margin-top:2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -102,9 +108,12 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
 .adm{display:none}body.admin .adm{display:block}body.admin a.adm{display:inline-block}
 </style></head><body>
 <header>
+ <img class="hlogo" src="/logo.png" alt="DEC">
+ <div class="hinfo">
  <div class="loc" id="hLoc">&nbsp;</div>
  <div class="sub" id="hSub"></div>
  <div class="chips" id="chips"></div>
+ </div>
 </header>
 <nav>
  <a data-t="dash" class="act">Dashboard</a><a data-t="sched">Schedules</a>

@@ -30,6 +30,7 @@
  */
 #include "web.h"
 #include "web_pages.h"
+#include "logo.h"
 #include "config.h"
 #include "settings.h"
 #include "relays.h"
@@ -372,24 +373,32 @@ static void handleLogout(AsyncWebServerRequest* r) {
   r->send(resp);
 }
 
-static void sendPage(AsyncWebServerRequest* r, const char* page) {
-  // Streams the page straight from flash without copying it to the heap. This "filler" form of
-  // beginResponse exists in both the legacy me-no-dev ESPAsyncWebServer 1.2.x and ESP32Async 3.x.
-  const size_t len = strlen(page);
-  AsyncWebServerResponse* resp = r->beginResponse(String("text/html"), len,
-      [page, len](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+// Streams a buffer straight from flash without copying it to the heap. This "filler" form of
+// beginResponse exists in both the legacy me-no-dev ESPAsyncWebServer 1.2.x and ESP32Async 3.x.
+static void sendFlash(AsyncWebServerRequest* r, const char* type, const uint8_t* data, size_t len,
+                      const char* cache) {
+  AsyncWebServerResponse* resp = r->beginResponse(String(type), len,
+      [data, len](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
         size_t n = len - index;
         if (n > maxLen) n = maxLen;
-        memcpy(buf, page + index, n);
+        memcpy(buf, data + index, n);
         return n;
       });
-  resp->addHeader("Cache-Control", "no-store");
+  resp->addHeader("Cache-Control", cache);
   r->send(resp);
+}
+
+static void sendPage(AsyncWebServerRequest* r, const char* page) {
+  sendFlash(r, "text/html", (const uint8_t*)page, strlen(page), "no-store");
 }
 
 // ---------------------------------------------------------------------------------------------
 void webBegin() {
   server.on("/login", HTTP_GET, [](AsyncWebServerRequest* r) { sendPage(r, LOGIN_HTML); });
+  // Public (the login page shows it); cached by the browser for a day.
+  server.on("/logo.png", HTTP_GET, [](AsyncWebServerRequest* r) {
+    sendFlash(r, "image/png", LOGO_PNG, sizeof(LOGO_PNG), "public, max-age=86400");
+  });
   server.on("/", HTTP_GET, [](AsyncWebServerRequest* r) {
     if (authCheck(sessionToken(r)).role == Role::None) { r->redirect("/login"); return; }
     sendPage(r, APP_HTML);
