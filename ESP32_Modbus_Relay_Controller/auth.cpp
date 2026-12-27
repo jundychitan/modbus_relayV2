@@ -1,7 +1,11 @@
 #include "auth.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
-#include <mbedtls/sha256.h>
+#if __has_include(<mbedtls/sha256.h>)
+  #include <mbedtls/sha256.h>      // esp32 core 3.x
+#else
+  #include <psa/crypto.h>          // esp32 core 4.x (mbedTLS 4 removed the call above)
+#endif
 #include <esp_random.h>
 
 struct UserRec {
@@ -36,6 +40,7 @@ struct Guard {   // RAII mutex
 
 // ---------------------------------------------------------------------------------------------
 static void hashPassword(const uint8_t salt[16], const String& pass, uint8_t out[32]) {
+#if __has_include(<mbedtls/sha256.h>)
   mbedtls_sha256_context ctx;
   mbedtls_sha256_init(&ctx);
   mbedtls_sha256_starts(&ctx, 0);
@@ -43,6 +48,15 @@ static void hashPassword(const uint8_t salt[16], const String& pass, uint8_t out
   mbedtls_sha256_update(&ctx, (const uint8_t*)pass.c_str(), pass.length());
   mbedtls_sha256_finish(&ctx, out);
   mbedtls_sha256_free(&ctx);
+#else
+  size_t n = 0;
+  psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+  bool ok = psa_crypto_init() == PSA_SUCCESS && psa_hash_setup(&op, PSA_ALG_SHA_256) == PSA_SUCCESS &&
+            psa_hash_update(&op, salt, 16) == PSA_SUCCESS &&
+            psa_hash_update(&op, (const uint8_t*)pass.c_str(), pass.length()) == PSA_SUCCESS &&
+            psa_hash_finish(&op, out, 32, &n) == PSA_SUCCESS;
+  if (!ok) esp_fill_random(out, 32);   // never let a failed hash match anything
+#endif
 }
 
 static bool ctEqual(const uint8_t* a, const uint8_t* b, size_t n) {   // constant-time compare
