@@ -169,7 +169,7 @@ Changes that happen outside this controller are therefore published too, with so
 | `wifi_net.*` | AP_STA, AP window, mDNS (`http://<id>.local`) |
 | `mqtt.*` | topics, heartbeat, LWT |
 | `auth.*` | users and sessions |
-| `web.*`, `web_pages.h` | HTTP API and embedded single-page UI (no CDN, so it works on the AP network) |
+| `web.*`, `web_pages.h`, `logo.h` | HTTP API, embedded single-page UI (no CDN, so it works on the AP network) and the logo served at `/logo.png` |
 
 **Concurrency:** web handlers run in the AsyncTCP task and only *enqueue* commands. A dedicated FreeRTOS task
 owns the RS485 bus. ModbusMaster's fixed 2 s timeout for an offline board therefore never stalls the web UI or MQTT.
