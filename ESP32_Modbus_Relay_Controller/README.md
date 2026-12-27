@@ -40,13 +40,13 @@ The pins depend on the board selected in Arduino IDE:
 | Async TCP | ESP32Async | 3.6.1 |
 | ArduinoJson | Benoit Blanchon | 7.4.2 |
 
-Board package: **esp32 by Espressif, 3.x** (builds with 3.1.1 and 3.3.12).
+Board package: **esp32 by Espressif, 3.x or 4.x** (builds with 3.1.1, 3.3.12 and 4.0.0).
 
 The sketch also builds with the legacy **me-no-dev ESPAsyncWebServer 1.2.4 / AsyncTCP 1.1.1**. The ESP32Async
 versions are still recommended, since they are the maintained fork. Install only **one** ESPAsyncWebServer:
 if an old copy sits in `Documents\Arduino\libraries`, delete it before installing the ESP32Async one.
 Board: *ESP32S3 Dev Module* (or your exact board). Set **USB CDC On Boot: Enabled**.
-The firmware uses about 1.13 MB of flash, which fits the default 4 MB partition scheme (1.3 MB app).
+The firmware uses up to 1.18 MB of flash with core 3.3.12 and 1.25 MB with 4.0.0. Both fit the default 4 MB partition scheme (1.31 MB app).
 
 ## 3. First boot
 
