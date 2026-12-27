@@ -62,6 +62,12 @@ button.b.sec{background:#475569}button.b.bad{background:var(--bad)}button.b.ok{b
 button.b:disabled{opacity:.5}#namesGrid input:disabled{opacity:.4;font-style:italic;cursor:not-allowed}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .banner{background:var(--warn);padding:10px 14px;border-radius:8px;margin-bottom:16px}
+#rbo{display:none;position:fixed;inset:0;z-index:99;background:var(--bg);align-items:center;justify-content:center;padding:20px}
+#rbo .box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px;max-width:380px;width:100%;text-align:center}
+#rbo img{width:110px;background:#fff;border-radius:10px;padding:8px 10px}
+#rbo h3{margin:18px 0 6px}#rbL{font-size:13px;margin-top:14px;color:var(--mut);line-height:1.6}#rbL a{color:#60a5fa}
+.spin{width:34px;height:34px;margin:18px auto 0;border:4px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
 label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 input,select{padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--txt);font-size:14px}
 input.w,select.w{width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
@@ -261,13 +267,16 @@ border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--
   <button class="b bad" onclick="logout()">Log out</button></div><div class="msg" id="timeMsg"></div></div>
 </section>
 </main>
+<div id="rbo"><div class="box"><img src="/logo.png" alt="DEC"><div class="spin"></div>
+ <h3 id="rbT">Rebooting</h3><div class="mut" id="rbS"></div><div id="rbL"></div></div></div>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S=null, pending={}, isAdmin=false, sched=[];
+let S=null, pending={}, isAdmin=false, sched=[], REBOOT=false;
 const DAYS=['Su','Mo','Tu','We','Th','Fr','Sa'];
 
 async function api(path,data){
+  if(REBOOT)throw 0;                                   // device is rebooting: stop all requests
   const opt=data?{method:'POST',body:new URLSearchParams(data)}:{};
   const r=await fetch(path,opt);
   if(r.status===401){location='/login';throw 0;}
@@ -314,6 +323,21 @@ function render(){
     h+='</div></div>';
   }
   $('modules').innerHTML=h;
+}
+// Leave the page while the device reboots, then open the login page once it answers again.
+// urls: where it may come back (same address, new Device ID .local name, new static IP...).
+function rebootWait(title,urls,hint){
+  REBOOT=true;urls=[...new Set(urls.filter(Boolean))];const t0=Date.now();
+  $('rbT').textContent=title;$('rbL').innerHTML=hint||'';$('rbo').style.display='flex';
+  const probe=u=>new Promise(res=>{const i=new Image();const to=setTimeout(()=>{i.onload=i.onerror=null;res(false);},3000);
+    i.onload=()=>{clearTimeout(to);res(true);};i.onerror=()=>{clearTimeout(to);res(false);};i.src=u+'/logo.png?r='+Date.now();});
+  const links=()=>urls.map(u=>`<a href="${esc(u)}/login">${esc(u.replace(/^https?:\/\//,''))}</a>`).join(' &middot; ');
+  const tick=async()=>{
+    const sec=Math.round((Date.now()-t0)/1000);$('rbS').textContent=`Waiting for the device to come back... ${sec} s`;
+    if(sec>=6)for(const u of urls)if(await probe(u)){$('rbS').textContent='Back online. Opening the login page...';location.href=u+'/login';return;}
+    if(sec>=60&&!hint)$('rbL').innerHTML=`Taking longer than usual. Try ${links()}, or join the device's WiFi (SSID = MAC) and open <a href="http://192.168.4.1/login">192.168.4.1</a>.`;
+    setTimeout(tick,2000);};
+  setTimeout(tick,1000);
 }
 async function refresh(){
   try{const s=await api('/api/state');S=s;isAdmin=s.role==='admin';
@@ -598,7 +622,9 @@ $('cfgForm').onsubmit=async e=>{e.preventDefault();
   const ipErr=ipCheck();if(ipErr){msg('ipMsg',ipErr,1);msg('cfgMsg',ipErr,1);return;}msg('ipMsg','');
   if(!confirm('Save configuration and reboot?'))return;
   const fd=new FormData(e.target);if(!fd.has('clearWifiPass'))fd.set('clearWifiPass','0');if(!fd.has('clearMqttPass'))fd.set('clearMqttPass','0');
-  try{const j=await api('/api/config',Object.fromEntries(fd));msg('cfgMsg',`Saved. Rebooting... reconnect at http://${j.deviceId}.local`+(fd.get('ipMode')==='static'?` or http://${fd.get('ipAddr').trim()}`:''));}catch(err){msg('cfgMsg',err.message,1);}};
+  try{const j=await api('/api/config',Object.fromEntries(fd));
+    rebootWait('Saved. Rebooting...',[location.origin,fd.get('ipMode')==='static'?'http://'+fd.get('ipAddr').trim():'','http://'+j.deviceId+'.local']);
+  }catch(err){if(err)msg('cfgMsg',err.message,1);}};
 $('namesForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/names',Object.fromEntries(new FormData(e.target)));msg('namesMsg','Saved');refresh();}catch(err){msg('namesMsg',err.message,1);}};
 
 // ---------- WiFi scan ----------
@@ -639,8 +665,12 @@ async function mb(op,id){try{await api('/api/modbus',id?{op,id}:{op});pollMb();}
 function mbSet(id){if(!(id>=1&&id<=247))return alert('ID 1..247');
   if(confirm(`Set address ${id} on the connected board?\nMake sure ONLY ONE board is connected to the bus.`))mb('set',id);}
 async function pollMb(){clearTimeout(mbTimer);try{const j=await api('/api/modbus');$('mbOut').textContent=j.msg;if(j.busy)mbTimer=setTimeout(pollMb,700);}catch(e){}}
-async function sys(what){if(!confirm(what==='reboot'?'Reboot now?':'ERASE ALL SETTINGS and reboot?'))return;
-  try{await api('/api/'+what,{});alert('Rebooting...');}catch(e){alert(e.message);}}
+async function sys(what){const fr=what!=='reboot';if(!confirm(fr?'ERASE ALL SETTINGS and reboot?':'Reboot now?'))return;
+  try{await api('/api/'+what,{});
+    if(!fr)rebootWait('Rebooting...',[location.origin]);
+    else rebootWait('Factory reset. Rebooting...',[location.origin,'http://192.168.4.1'],
+      `WiFi settings were erased. Join the device's WiFi (SSID = MAC, password 12345678) and open <a href="http://192.168.4.1/login">192.168.4.1</a>. Sign in with admin / admin.`);
+  }catch(e){if(e)alert(e.message);}}
 
 // ---------- users ----------
 async function loadUsers(){try{const u=await api('/api/users');
